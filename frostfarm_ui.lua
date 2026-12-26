@@ -21,6 +21,20 @@ local function pulse(obj, base)
 	end)
 end
 
+-- Mũi tên "v" vẽ bằng 2 thanh (font Gotham không có ký tự ▾). pos là tâm mũi tên
+local function chevron(parent, pos, color, z)
+	local root = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = pos, Size = UDim2.fromOffset(12, 12), BackgroundTransparency = 1, ZIndex = z}, parent)
+	local bars = {}
+	for _, d in ipairs({{3.5, 45}, {8.5, -45}}) do
+		bars[#bars + 1] = round(mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(d[1], 5.5), Size = UDim2.fromOffset(7, 2), Rotation = d[2], BackgroundColor3 = color, BorderSizePixel = 0, ZIndex = z}, root), 1)
+	end
+	return {root = root, tint = function(col, anim)
+		for _, b in ipairs(bars) do
+			if anim then tw(b, 0.18, {BackgroundColor3 = col}) else b.BackgroundColor3 = col end
+		end
+	end}
+end
+
 -- scaleObj: UIScale của đối tượng kéo, chia độ dời cho khớp ngón tay khi menu được thu nhỏ
 local function draggable(handle, target, onClick, scaleObj)
 	local dragging, moved, startIn, startPos = false, false, nil, nil
@@ -49,13 +63,16 @@ local function draggable(handle, target, onClick, scaleObj)
 	end)
 end
 
+local W, H
+do
 local function fitSize()
 	local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(800, 450)
 	local s = Config.UIScale
-	return math.floor(math.min(560, (vp.X - 16) / s)), math.floor(math.min(410, (vp.Y - 84) / s))
+	return math.floor(math.min(470, (vp.X - 16) / s)), math.floor(math.min(312, (vp.Y - 70) / s))
 end
-local W, H = fitSize()
-local RAIL = 108
+W, H = fitSize()
+end
+local RAIL = 92
 local winOpen = true
 
 local win = mk("Frame", {BackgroundColor3 = C.bg, Size = UDim2.fromOffset(W, H), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 70), ClipsDescendants = true, BorderSizePixel = 0, ZIndex = 30}, gui)
@@ -66,12 +83,12 @@ local winScale = mk("UIScale", {Scale = Config.UIScale}, win)
 -- Ray trái + thanh trượt chỉ tab đang chọn
 local rail = mk("Frame", {BackgroundColor3 = C.side, Size = UDim2.new(0, RAIL, 1, 0), BorderSizePixel = 0, ZIndex = 32}, win)
 mk("Frame", {Position = UDim2.new(1, -1, 0, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = WHITE, BackgroundTransparency = 0.91, BorderSizePixel = 0, ZIndex = 33}, rail)
-local railInd = round(mk("Frame", {Position = UDim2.fromOffset(8, 12), Size = UDim2.new(1, -16, 0, 34), BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 33}, rail), 9)
+local railInd = round(mk("Frame", {Position = UDim2.fromOffset(8, 52), Size = UDim2.new(1, -16, 0, 36), BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 33}, rail), 9)
 local topBar = mk("Frame", {Position = UDim2.fromOffset(RAIL, 0), Size = UDim2.new(1, -RAIL, 0, 44), BackgroundTransparency = 1, Active = true, ZIndex = 34}, win)
 mk("Frame", {Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = WHITE, BackgroundTransparency = 0.91, BorderSizePixel = 0, ZIndex = 34}, topBar)
-local paneTitle = mk("TextLabel", {Position = UDim2.fromOffset(15, 0), Size = UDim2.new(0.6, 0, 1, 0), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "Farm", TextColor3 = C.text, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 35}, topBar)
+local paneTitle = mk("TextLabel", {Position = UDim2.fromOffset(15, 0), Size = UDim2.new(0.6, 0, 1, 0), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "Farm", TextColor3 = C.text, TextSize = 17, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 35}, topBar)
 do
-local clockLbl = mk("TextLabel", {AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -15, 0, 0), Size = UDim2.fromOffset(60, 44), BackgroundTransparency = 1, Font = FONT_MED, Text = os.date("%H:%M"), TextColor3 = C.sub, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 35}, topBar)
+local clockLbl = mk("TextLabel", {AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -46, 0, 0), Size = UDim2.fromOffset(60, 44), BackgroundTransparency = 1, Font = FONT_MED, Text = os.date("%H:%M"), TextColor3 = C.sub, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 35}, topBar)
 task.spawn(function()
 	while Alive do
 		clockLbl.Text = os.date("%H:%M")
@@ -103,7 +120,8 @@ stroke(avaDot, 0, 2, T.pill)
 mk("TextLabel", {Position = UDim2.fromOffset(47, 0), Size = UDim2.fromOffset(68, 44), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "Frost Farm", TextColor3 = C.text, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 62}, pill)
 mk("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 118, 0.5, 0), Size = UDim2.fromOffset(1, 12), BackgroundColor3 = WHITE, BackgroundTransparency = 0.84, BorderSizePixel = 0, ZIndex = 62}, pill)
 local pillStat = mk("TextLabel", {Position = UDim2.fromOffset(124, 0), Size = UDim2.fromOffset(34, 44), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "OFF", TextColor3 = C.sub, TextSize = 9, ZIndex = 62}, pill)
-local pillChev = mk("TextLabel", {Position = UDim2.fromOffset(156, 0), Size = UDim2.fromOffset(16, 44), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "▾", TextColor3 = C.accent, TextSize = 12, Rotation = 180, ZIndex = 62}, pill)
+local pillChev = chevron(pill, UDim2.new(0, 163, 0.5, 0), C.accent, 62)
+pillChev.root.Rotation = 180
 -- thanh máu mảnh ở đáy pill
 local hpFill
 do
@@ -116,7 +134,8 @@ pill.MouseLeave:Connect(function() tw(pillScale, 0.15, {Scale = 1}) end)
 local function showWin(v)
 	if v == winOpen then return end
 	winOpen = v
-	tw(pillChev, 0.22, {Rotation = v and 180 or 0, TextColor3 = v and C.accent or C.sub})
+	tw(pillChev.root, 0.22, {Rotation = v and 180 or 0})
+		pillChev.tint(v and C.accent or C.sub, true)
 	local base = Config.UIScale
 	if v then
 		win.Visible = true
@@ -136,28 +155,53 @@ bind(UIS.InputBegan, function(i, gp)
 	if not gp and i.KeyCode == Enum.KeyCode.RightShift then toggleWin() end
 end)
 
--- Tab
-local ICONS = {Farm = "❄", Skill = "⚡", Tele = "⌖", ["Khác"] = "⚙"}
+-- Tab: icon vẽ bằng frame (font Gotham không có ❄ ⚡ ⌖ ⚙)
 local tabs, tabOrder = {}, 0
 local rebuildTeleport
+local function drawIcon(kind, parent)
+	local root = mk("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 11, 0.5, 0), Size = UDim2.fromOffset(18, 18), BackgroundTransparency = 1, ZIndex = 37}, parent)
+	local parts, strokes = {}, {}
+	local function bar(w, h, rot, x, y, r)
+		local f = round(mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), Rotation = rot, BackgroundColor3 = C.sub, BorderSizePixel = 0, ZIndex = 37}, root), r or math.min(w, h) / 2)
+		parts[#parts + 1] = f
+		return f
+	end
+	if kind == "Farm" then          -- bông tuyết: 3 thanh xoay 0, 60, 120 độ
+		for _, r in ipairs({0, 60, 120}) do bar(17, 2, r, 9, 9) end
+	elseif kind == "Skill" then     -- thoi
+		bar(10, 10, 45, 9, 9, 2)
+	elseif kind == "Tele" then      -- vòng + chấm tâm
+		local ring = round(mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(9, 9), Size = UDim2.fromOffset(15, 15), BackgroundTransparency = 1, ZIndex = 37}, root), 8)
+		strokes[#strokes + 1] = mk("UIStroke", {Color = C.sub, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, ring)
+		bar(4, 4, 0, 9, 9)
+	else                            -- ba chấm
+		for _, x in ipairs({3, 9, 15}) do bar(4, 4, 0, x, 9) end
+	end
+	return function(col)
+		for _, f in ipairs(parts) do tw(f, 0.15, {BackgroundColor3 = col}) end
+		for _, st in ipairs(strokes) do st.Color = col end
+	end
+end
 local function selectTab(name)
 	for n, t in pairs(tabs) do
 		local on = n == name
-		t.btn.TextColor3 = on and C.text or C.sub
-		t.icon.TextColor3 = on and C.accent or C.sub
+		t.lbl.TextColor3 = on and C.text or C.sub
+		t.tint(on and C.accent or C.sub)
 		t.page.frame.Visible = on
 		if on then
 			paneTitle.Text = n
-			tw(railInd, 0.22, {Position = UDim2.fromOffset(8, 12 + (t.idx - 1) * 37)}, Enum.EasingStyle.Quint)
+			tw(railInd, 0.22, {Position = UDim2.fromOffset(8, 52 + (t.idx - 1) * 38)}, Enum.EasingStyle.Quint)
 			t.page.frame.CanvasPosition = Vector2.new(0, 0)
+			t.page.frame.Position = UDim2.fromOffset(18, 0)   -- trượt vào từ phải
+			tw(t.page.frame, 0.24, {Position = UDim2.fromOffset(0, 0)}, Enum.EasingStyle.Quint)
 		end
 	end
 	if name == "Tele" and rebuildTeleport then rebuildTeleport() end
 end
 local function newPage(name)
 	local sf = mk("ScrollingFrame", {BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3, ScrollBarImageColor3 = WHITE, ScrollBarImageTransparency = 0.84, Visible = false, ZIndex = 32}, content)
-	mk("UIListLayout", {Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder}, sf)
-	mk("UIPadding", {PaddingTop = UDim.new(0, 11), PaddingBottom = UDim.new(0, 40), PaddingLeft = UDim.new(0, 13), PaddingRight = UDim.new(0, 16)}, sf)
+	mk("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, sf)
+	mk("UIPadding", {PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 30), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 14)}, sf)
 	local p = {frame = sf, order = 0}
 	function p:next()
 		self.order = self.order + 1
@@ -165,22 +209,35 @@ local function newPage(name)
 	end
 	tabOrder = tabOrder + 1
 	local idx = tabOrder
-	local btn = mk("TextButton", {Text = "      " .. name, Font = FONT_MED, TextSize = 12, TextColor3 = C.sub, BackgroundTransparency = 1, AutoButtonColor = false, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(8, 12 + (idx - 1) * 37), Size = UDim2.new(1, -16, 0, 34), ZIndex = 34}, rail)
-	local icon = mk("TextLabel", {Position = UDim2.fromOffset(9, 0), Size = UDim2.fromOffset(16, 34), BackgroundTransparency = 1, Text = ICONS[name] or "•", Font = FONT_BOLD, TextSize = 12, TextColor3 = C.sub, ZIndex = 35}, btn)
+	local btn = mk("TextButton", {Text = "", BackgroundTransparency = 1, AutoButtonColor = false, Position = UDim2.fromOffset(8, 52 + (idx - 1) * 38), Size = UDim2.new(1, -16, 0, 36), ZIndex = 36}, rail)
+	local lbl = mk("TextLabel", {Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -36, 1, 0), BackgroundTransparency = 1, Text = name, Font = FONT_BOLD, TextSize = 14, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 37}, btn)
+	local tint = drawIcon(name, btn)
 	btn.MouseButton1Click:Connect(function() selectTab(name) end)
-	tabs[name] = {page = p, btn = btn, icon = icon, idx = idx}
+	tabs[name] = {page = p, lbl = lbl, tint = tint, idx = idx}
 	return p
 end
 do
-local closeRail = mk("TextButton", {AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 8, 1, -50), Size = UDim2.new(1, -16, 0, 34), BackgroundTransparency = 1, Text = "      Đóng", Font = FONT_MED, TextSize = 12, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, ZIndex = 34}, rail)
-round(closeRail, 9)
-mk("TextLabel", {Position = UDim2.fromOffset(10, 0), Size = UDim2.fromOffset(14, 34), BackgroundTransparency = 1, Text = "✕", Font = FONT_BOLD, TextSize = 11, TextColor3 = C.sub, ZIndex = 35}, closeRail)
-closeRail.MouseEnter:Connect(function() closeRail.TextColor3, closeRail.BackgroundTransparency, closeRail.BackgroundColor3 = C.red, 0.88, C.red end)
-closeRail.MouseLeave:Connect(function() closeRail.TextColor3, closeRail.BackgroundTransparency = C.sub, 1 end)
-closeRail.MouseButton1Click:Connect(function() showWin(false) end)
+-- Khối thương hiệu trên đầu ray
+mk("TextLabel", {Position = UDim2.fromOffset(13, 9), Size = UDim2.new(1, -16, 0, 20), BackgroundTransparency = 1, Text = "Frost Farm", Font = FONT_BOLD, TextSize = 14, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 37}, rail)
+mk("TextLabel", {Position = UDim2.fromOffset(13, 28), Size = UDim2.new(1, -16, 0, 14), BackgroundTransparency = 1, Text = "Remastered", Font = FONT_MED, TextSize = 10.5, TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 37}, rail)
+-- Nút đóng "x" vẽ bằng 2 thanh, nằm ở góc phải thanh trên
+local closeBtn = round(mk("TextButton", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(32, 32), BackgroundColor3 = C.red, BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 36}, topBar), 16)
+local xs = {}
+for _, r in ipairs({45, -45}) do
+	xs[#xs + 1] = round(mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(14, 2), Rotation = r, BackgroundColor3 = C.sub, BorderSizePixel = 0, ZIndex = 37}, closeBtn), 1)
+end
+closeBtn.MouseEnter:Connect(function()
+	tw(closeBtn, 0.12, {BackgroundTransparency = 0.78})
+	for _, x in ipairs(xs) do tw(x, 0.12, {BackgroundColor3 = C.red}) end
+end)
+closeBtn.MouseLeave:Connect(function()
+	tw(closeBtn, 0.15, {BackgroundTransparency = 1})
+	for _, x in ipairs(xs) do tw(x, 0.15, {BackgroundColor3 = C.sub}) end
+end)
+closeBtn.MouseButton1Click:Connect(function() showWin(false) end)
 end
 
--- ===== Tuyết vật lý (bản mẫu của bạn): nhặt tuyết ở đáy menu, lăn thành người tuyết =====
+-- ===== Tuyết vật lý (bản mẫu của bạn): chỉ nằm ở thanh trái, dưới chữ; nhặt tuyết ở đáy để lăn người tuyết =====
 local snowLayer
 do   -- khối riêng để không vượt giới hạn 200 biến local của một hàm
 -- ===== Smooth Physics Snow Layer strictly inside bottom of menu =====
@@ -189,11 +246,11 @@ snowLayer = mk("Frame", {
 	Size = UDim2.fromScale(1, 1),
 	BackgroundTransparency = 1,
 	ClipsDescendants = true,
-	ZIndex = 48,
-}, win)
+	ZIndex = 34,
+}, rail)
 
 local CELL = 8 -- smooth bin width (px) for 60fps in Roblox UI
-local COLS = math.ceil(W / CELL) + 1
+local COLS = math.ceil(RAIL / CELL) + 1
 local bank = table.create(COLS, 0)
 local bankFrames = {}
 for i = 1, COLS do
@@ -222,7 +279,7 @@ local flakes = {}
 local simT = 0
 local function resetFlake(f, randomY)
 	local far = math.random() < 0.45
-	f.x = math.random() * W
+	f.x = math.random() * RAIL
 	f.y = randomY and (math.random() * H) or (-6 - math.random() * 14)
 	f.r = far and (2 + math.random() * 1.2) or (3.2 + math.random() * 1.8)
 	f.vy = far and (24 + math.random() * 16) or (42 + math.random() * 24)
@@ -443,7 +500,7 @@ local function addToSnowman(x, vx)
 			if old.ui then old.ui:Destroy() end
 		end
 		local newSm = {
-			x = math.clamp(x, 28, W - 28),
+			x = math.clamp(x, 28, RAIL - 28),
 			parts = 1,
 			wobble = 12 * (vx >= 0 and 1 or -1),
 			wobbleV = 0,
@@ -469,8 +526,8 @@ end
 local snowHit = mk("TextButton", {
 	Name = "SnowHitZone",
 	AnchorPoint = Vector2.new(0, 1),
-	Position = UDim2.new(0, RAIL, 1, 0),
-	Size = UDim2.new(1, -RAIL, 0, 38),
+	Position = UDim2.new(0, 0, 1, 0),
+	Size = UDim2.new(1, 0, 0, 38),
 	BackgroundTransparency = 1,
 	Text = "",
 	AutoButtonColor = false,
@@ -522,7 +579,7 @@ bind(UIS.InputChanged, function(input)
 	if not isRolling or not activeBall then return end
 	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
 		local x, y = toLocalWin(input.Position)
-		dragTX = math.clamp(x, activeBall.r + 2, W - activeBall.r - 2)
+		dragTX = math.clamp(x, activeBall.r + 2, RAIL - activeBall.r - 2)
 		dragTY = math.clamp(y, activeBall.r + 8, H - activeBall.r)
 	end
 end)
@@ -550,7 +607,7 @@ bind(RunService.RenderStepped, function(rawDt)
 		local f = flakes[i]
 		f.y = f.y + (f.vy * dt)
 		f.x = f.x + ((wind + math.cos(simT * f.freq + f.phase) * f.amp) * dt)
-		if f.x < -6 then f.x = f.x + (W + 12) elseif f.x > W + 6 then f.x = f.x - (W + 12) end
+		if f.x < -6 then f.x = f.x + (RAIL + 12) elseif f.x > RAIL + 6 then f.x = f.x - (RAIL + 12) end
 		if f.y >= H - heightAt(f.x) then
 			deposit(f.x, f.mass * 0.72)
 			resetFlake(f, false)
@@ -587,7 +644,7 @@ bind(RunService.RenderStepped, function(rawDt)
 			b.x = b.x + (b.vx * dt)
 			b.y = b.y + (b.vy * dt)
 			if b.x < b.r + 1 then b.x = b.r + 1; b.vx = math.abs(b.vx) * 0.55
-			elseif b.x > W - b.r - 1 then b.x = W - b.r - 1; b.vx = -math.abs(b.vx) * 0.55 end
+			elseif b.x > RAIL - b.r - 1 then b.x = RAIL - b.r - 1; b.vx = -math.abs(b.vx) * 0.55 end
 			local floorY = H - heightAt(b.x) - b.r
 			if b.y >= floorY then
 				b.y = floorY
@@ -673,11 +730,11 @@ local function label(parent, text, size, color, x, y, w, font, align)
 		TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(x, y), Size = w, ZIndex = 34}, parent)
 end
 local function section(p, text)
-	mk("TextLabel", {BackgroundTransparency = 1, Text = text, Font = FONT_BOLD, TextSize = 11, TextColor3 = C.accent, TextTransparency = 0.2, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Bottom, Size = UDim2.new(1, 0, 0, 22), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
+	mk("TextLabel", {BackgroundTransparency = 1, Text = text, Font = FONT_BOLD, TextSize = 12, TextColor3 = C.accent, TextTransparency = 0.2, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Bottom, Size = UDim2.new(1, 0, 0, 22), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
 end
 -- Hộp chữ tự giãn theo nội dung (h là chiều cao tối thiểu)
 local function infoBox(p, h)
-	local l = mk("TextLabel", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, h), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = p:next(), Font = FONT, TextSize = 12, LineHeight = 1.12, TextColor3 = C.text, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "", ZIndex = 33}, p.frame)
+	local l = mk("TextLabel", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, h), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = p:next(), Font = FONT, TextSize = 13, LineHeight = 1.1, TextColor3 = C.text, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "", ZIndex = 33}, p.frame)
 	round(l, 10)
 	stroke(l, 0.91, 1)
 	mk("UIPadding", {PaddingLeft = UDim.new(0, 12), PaddingTop = UDim.new(0, 9), PaddingRight = UDim.new(0, 12), PaddingBottom = UDim.new(0, 9)}, l)
@@ -685,14 +742,14 @@ local function infoBox(p, h)
 end
 
 local function toggle(p, text, get, set, hint)
-	local row = card(p, hint and 48 or 38)
-	label(row, text, 12, C.text, 12, hint and 6 or 0, UDim2.new(1, -62, 0, hint and 18 or 38))
-	if hint then label(row, hint, 10.5, C.sub, 12, 25, UDim2.new(1, -62, 0, 16), FONT) end
-	local sw = round(mk("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = C.off, Size = UDim2.fromOffset(36, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), ZIndex = 35}, row), 10)
-	local knob = round(mk("Frame", {BackgroundColor3 = T.knobOff, Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(3, 3), BorderSizePixel = 0, ZIndex = 36}, sw), 7)
+	local row = card(p, hint and 54 or 42)
+	label(row, text, 14, C.text, 12, hint and 7 or 0, UDim2.new(1, -66, 0, hint and 20 or 42))
+	if hint then label(row, hint, 11, C.sub, 12, 29, UDim2.new(1, -66, 0, 16), FONT) end
+	local sw = round(mk("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = C.off, Size = UDim2.fromOffset(44, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), ZIndex = 35}, row), 12)
+	local knob = round(mk("Frame", {BackgroundColor3 = T.knobOff, Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(3, 3), BorderSizePixel = 0, ZIndex = 36}, sw), 9)
 	local function refresh(anim)
 		local on = get()
-		local pos, col, kc = on and UDim2.fromOffset(19, 3) or UDim2.fromOffset(3, 3), on and C.good or C.off, on and T.knobOn or T.knobOff
+		local pos, col, kc = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3), on and C.good or C.off, on and T.knobOn or T.knobOff
 		if anim then
 			tw(knob, 0.18, {Position = pos, BackgroundColor3 = kc}, Enum.EasingStyle.Back)
 			tw(sw, 0.16, {BackgroundColor3 = col})
@@ -702,6 +759,7 @@ local function toggle(p, text, get, set, hint)
 	end
 	sw.MouseButton1Click:Connect(function()
 		set(not get())
+		Run.rev = Run.rev + 1   -- áp dụng ngay vào vòng farm đang chạy
 		refresh(true)
 	end)
 	refresh(false)
@@ -709,7 +767,7 @@ local function toggle(p, text, get, set, hint)
 end
 
 local function button(p, text, fn)
-	local b = mk("TextButton", {Text = text, AutoButtonColor = false, BackgroundColor3 = C.card2, TextColor3 = C.text, Font = FONT_MED, TextSize = 12, Size = UDim2.new(1, 0, 0, 36), BorderSizePixel = 0, LayoutOrder = p:next(), ZIndex = 34}, p.frame)
+	local b = mk("TextButton", {Text = text, AutoButtonColor = false, BackgroundColor3 = C.card2, TextColor3 = C.text, Font = FONT_BOLD, TextSize = 14, Size = UDim2.new(1, 0, 0, 40), BorderSizePixel = 0, LayoutOrder = p:next(), ZIndex = 34}, p.frame)
 	round(b, 10)
 	stroke(b, 0.86, 1)
 	b.MouseEnter:Connect(function() tw(b, 0.1, {BackgroundColor3 = C.hover}) end)
@@ -724,15 +782,15 @@ end
 -- fmt: chuỗi string.format hoặc hàm nhận giá trị trả về chữ hiển thị
 local function slider(p, text, min, max, step, get, set, fmt)
 	fmt = fmt or "%d"
-	local row = card(p, 50)
-	label(row, text, 12, C.text, 12, 6, UDim2.new(0.68, 0, 0, 16))
-	local val = label(row, "", 11, C.accent, 0, 6, UDim2.new(0.32, -12, 0, 16), FONT_BOLD, Enum.TextXAlignment.Right)
-	val.Position = UDim2.new(0.68, 0, 0, 6)
-	local track = round(mk("Frame", {BackgroundColor3 = C.off, Size = UDim2.new(1, -24, 0, 4), Position = UDim2.new(0, 12, 0, 33), BorderSizePixel = 0, ZIndex = 34}, row), 2)
+	local row = card(p, 58)
+	label(row, text, 14, C.text, 12, 6, UDim2.new(0.64, 0, 0, 20))
+	local val = label(row, "", 13, C.accent, 0, 6, UDim2.new(0.36, -12, 0, 20), FONT_BOLD, Enum.TextXAlignment.Right)
+	val.Position = UDim2.new(0.64, 0, 0, 6)
+	local track = round(mk("Frame", {BackgroundColor3 = C.off, Size = UDim2.new(1, -28, 0, 5), Position = UDim2.new(0, 14, 0, 43), BorderSizePixel = 0, ZIndex = 34}, row), 3)
 	local fill = round(mk("Frame", {BackgroundColor3 = C.accent, Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, ZIndex = 35}, track), 2)
-	local knob = round(mk("Frame", {BackgroundColor3 = Color3.fromRGB(238, 243, 248), Size = UDim2.fromOffset(13, 13), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BorderSizePixel = 0, ZIndex = 36}, track), 7)
+	local knob = round(mk("Frame", {BackgroundColor3 = Color3.fromRGB(238, 243, 248), Size = UDim2.fromOffset(17, 17), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BorderSizePixel = 0, ZIndex = 36}, track), 9)
 	stroke(knob, 0, 2, C.accent)
-	local hit = mk("TextButton", {Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 28), Position = UDim2.new(0, 0, 0, -12), ZIndex = 37}, track)
+	local hit = mk("TextButton", {Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34), Position = UDim2.new(0, 0, 0, -15), ZIndex = 37}, track)
 	local function render()
 		local v = get()
 		local a = math.clamp((v - min) / (max - min), 0, 1)
@@ -760,6 +818,7 @@ local function slider(p, text, min, max, step, get, set, fmt)
 		if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
 			dragging = false
 			p.frame.ScrollingEnabled = true
+			Run.rev = Run.rev + 1   -- thả tay: áp dụng ngay vào farm đang chạy
 		end
 	end)
 	render()
@@ -768,24 +827,25 @@ local function pct(v) return string.format("%d%%", math.floor(v * 100 + 0.5)) en
 
 -- Danh sách chọn: chỉ tạo mục khi mở, đóng thì huỷ
 local function dropdown(p, text, getOptions, getCurrent, onPick)
-	local holder = round(mk("Frame", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, 38), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = p:next(), ClipsDescendants = true, ZIndex = 34}, p.frame), 10)
+	local holder = round(mk("Frame", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, 42), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = p:next(), ClipsDescendants = true, ZIndex = 34}, p.frame), 10)
 	stroke(holder, 0.91, 1)
 	mk("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder}, holder)
-	local head = mk("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 38), LayoutOrder = 1, ZIndex = 35}, holder)
+	local head = mk("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 42), LayoutOrder = 1, ZIndex = 35}, holder)
 	head.MouseEnter:Connect(function() holder.BackgroundColor3 = C.card2 end)
 	head.MouseLeave:Connect(function() holder.BackgroundColor3 = C.card end)
-	label(head, text, 12, C.text, 12, 0, UDim2.new(0.42, 0, 1, 0)).ZIndex = 36
-	local cur = label(head, "", 11.5, C.accent, 0, 0, UDim2.new(0.58, -34, 1, 0), FONT_MED, Enum.TextXAlignment.Right)
+	label(head, text, 14, C.text, 12, 0, UDim2.new(0.42, 0, 1, 0)).ZIndex = 36
+	local cur = label(head, "", 13, C.accent, 0, 0, UDim2.new(0.58, -34, 1, 0), FONT_MED, Enum.TextXAlignment.Right)
 	cur.Position = UDim2.new(0.42, 0, 0, 0)
 	cur.ZIndex = 36
-	local chev = mk("TextLabel", {BackgroundTransparency = 1, Text = "▾", Font = FONT_BOLD, TextSize = 11, TextColor3 = C.sub, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -11, 0.5, 0), Size = UDim2.fromOffset(12, 12), ZIndex = 36}, head)
+	local chev = chevron(head, UDim2.new(1, -20, 0.5, 0), C.sub, 36)
 	local list = mk("ScrollingFrame", {Visible = false, Size = UDim2.new(1, 0, 0, 150), LayoutOrder = 2, BackgroundColor3 = T.ddBg, BorderSizePixel = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3, ScrollBarImageColor3 = WHITE, ScrollBarImageTransparency = 0.84, ZIndex = 35}, holder)
 	mk("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, list)
 	mk("UIPadding", {PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4)}, list)
 	local function updateCur() cur.Text = tostring(getCurrent() or "-") end
 	local function close()
 		list.Visible = false
-		tw(chev, 0.16, {Rotation = 0, TextColor3 = C.sub})
+		tw(chev.root, 0.16, {Rotation = 0})
+			chev.tint(C.sub, true)
 		for _, c in ipairs(list:GetChildren()) do
 			if c:IsA("TextButton") then c:Destroy() end
 		end
@@ -793,10 +853,11 @@ local function dropdown(p, text, getOptions, getCurrent, onPick)
 	head.MouseButton1Click:Connect(function()
 		if list.Visible then close() return end
 		list.Visible = true
-		tw(chev, 0.16, {Rotation = 180, TextColor3 = C.accent})
+		tw(chev.root, 0.16, {Rotation = 180})
+			chev.tint(C.accent, true)
 		for idx, opt in ipairs(getOptions()) do
 			local sel = opt.value == getCurrent()
-			local b = round(mk("TextButton", {Text = "  " .. opt.label, Font = sel and FONT_BOLD or FONT, TextSize = 11.5, TextColor3 = sel and C.accent or C.sub, TextXAlignment = Enum.TextXAlignment.Left, BackgroundColor3 = C.accent, BackgroundTransparency = sel and 0.84 or 1, AutoButtonColor = false, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = idx, ZIndex = 36}, list), 7)
+			local b = round(mk("TextButton", {Text = "  " .. opt.label, Font = sel and FONT_BOLD or FONT_MED, TextSize = 13, TextColor3 = sel and C.accent or C.sub, TextXAlignment = Enum.TextXAlignment.Left, BackgroundColor3 = C.accent, BackgroundTransparency = sel and 0.84 or 1, AutoButtonColor = false, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 32), LayoutOrder = idx, ZIndex = 36}, list), 7)
 			b.MouseEnter:Connect(function()
 				if not sel then b.BackgroundColor3, b.BackgroundTransparency, b.TextColor3 = C.card2, 0, C.text end
 			end)
@@ -805,6 +866,7 @@ local function dropdown(p, text, getOptions, getCurrent, onPick)
 			end)
 			b.MouseButton1Click:Connect(function()
 				onPick(opt.value)
+				Run.rev = Run.rev + 1
 				updateCur()
 				close()
 			end)
@@ -825,11 +887,11 @@ local function makeList(p)
 	end
 	function api.head(t)
 		order = order + 1
-		mk("TextLabel", {BackgroundTransparency = 1, Text = t, Font = FONT_BOLD, TextSize = 11, TextColor3 = C.accent, TextTransparency = 0.2, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Bottom, Size = UDim2.new(1, 0, 0, 22), LayoutOrder = order, ZIndex = 33}, holder)
+		mk("TextLabel", {BackgroundTransparency = 1, Text = t, Font = FONT_BOLD, TextSize = 12, TextColor3 = C.accent, TextTransparency = 0.2, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Bottom, Size = UDim2.new(1, 0, 0, 22), LayoutOrder = order, ZIndex = 33}, holder)
 	end
 	function api.item(text, fn)
 		order = order + 1
-		local b = mk("TextButton", {Text = text, Font = FONT, TextSize = 12, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, BackgroundColor3 = C.card, AutoButtonColor = false, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 32), LayoutOrder = order, ZIndex = 34}, holder)
+		local b = mk("TextButton", {Text = text, Font = FONT_MED, TextSize = 13, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, BackgroundColor3 = C.card, AutoButtonColor = false, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 38), LayoutOrder = order, ZIndex = 34}, holder)
 		round(b, 10)
 		stroke(b, 0.91, 1)
 		mk("UIPadding", {PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12)}, b)
@@ -845,7 +907,7 @@ end
 
 -- ===== Tab Farm =====
 local pFarm = newPage("Farm")
-local farmInfo = infoBox(pFarm, 92)
+local farmInfo = infoBox(pFarm, 78)
 toggle(pFarm, "Auto Farm", function() return State.Farm end, function(v)
 	State.Farm = v
 	if v then currentType = nil else setStatus("Tắt") end
@@ -871,53 +933,43 @@ dropdown(pFarm, "Chọn boss", function()
 end, function() return Config.BossName end, function(v) Config.BossName, Config.Mode = v, "Boss" end)
 
 section(pFarm, "CHIẾN ĐẤU")
-slider(pFarm, "Khoảng cách đứng", 3, 14, 0.5, function() return Config.FarmDist end, function(v)
+slider(pFarm, "Đứng xa tối đa", 3, 18, 0.5, function() return Config.FarmDist end, function(v)
 	Config.FarmDist = v
 	Run.reach = v
 end, "%.1f studs")
 slider(pFarm, "Độ cao đứng", 0, 12, 0.5, function() return Config.FarmHeight end, function(v) Config.FarmHeight = v end, "%.1f studs")
-toggle(pFarm, "Tự canh tầm đánh", function() return State.AutoReach end, function(v)
+toggle(pFarm, "Tự dò tầm đánh", function() return State.AutoReach end, function(v)
 	State.AutoReach = v
 	Run.reach = Config.FarmDist
-end, "Không trúng thì lại gần, trúng đều thì lùi xa dần")
+end, "Thử đứng xa hơn, trượt thì lùi lại")
+toggle(pFarm, "Tự chỉnh nhịp đánh", function() return State.AutoPace end, function(v)
+	State.AutoPace = v
+	Run.pace = 1
+end, "Trúng ít thì chậm lại, trúng đều thì nhanh lên")
 slider(pFarm, "Nhịp đánh (nhỏ = nhanh)", 0.5, 1.5, 0.05, function() return Config.SpeedMul end, function(v) Config.SpeedMul = v end, "x%.2f")
-toggle(pFarm, "Nhảy thẳng tới quái", function() return Config.FastHop end, function(v) Config.FastHop = v end, "Tắt thì di chuyển bằng tween")
 
 section(pFarm, "GOM QUÁI")
 toggle(pFarm, "Gom quái", function() return State.Bring end, function(v)
 	State.Bring = v
 	if v and not isnetworkowner then toast("Executor thiếu isnetworkowner: gom quái sẽ không chạy") end
-end, "Chỉ gom quái mà client giữ quyền vật lý")
-toggle(pFarm, "Quét điểm spawn khi thiếu quái", function() return State.Sweep end, function(v) State.Sweep = v end, "Ghé điểm spawn khác để nạp thêm quái cần gom")
-slider(pFarm, "Gom tối thiểu (con)", 1, 8, 1, function() return Config.BringMin end, function(v) Config.BringMin = v end)
-slider(pFarm, "Gom tối đa (con)", 1, 15, 1, function() return Config.BringMax end, function(v) Config.BringMax = v end)
+end, "Kéo quái cùng loại về một điểm")
+toggle(pFarm, "Giành quyền quái", function() return State.Claim end, function(v) State.Claim = v end, "Nhảy sát quái chưa nghe lời rồi quay lại")
+toggle(pFarm, "Quét điểm spawn", function() return State.Sweep end, function(v) State.Sweep = v end, "Ghé điểm spawn khác khi thiếu quái")
 slider(pFarm, "Bán kính gom", 50, 500, 10, function() return Config.BringRadius end, function(v) Config.BringRadius = v end, "%d studs")
 
 section(pFarm, "AN TOÀN")
-toggle(pFarm, "Lùi lên cao khi máu thấp", function() return State.SafeMode end, function(v) State.SafeMode = v end, "Treo trên cao chờ hồi máu")
-slider(pFarm, "Lùi khi máu dưới", 0.10, 0.60, 0.05, function() return Config.SafeLow end, function(v) Config.SafeLow = v end, pct)
-toggle(pFarm, "Tự né khi máu thấp", function() return State.AutoDodge end, function(v) State.AutoDodge = v end, "Bấm nút Né của game khi vừa bị đánh")
+toggle(pFarm, "Né khi máu thấp", function() return State.AutoDodge end, function(v) State.AutoDodge = v end)
 slider(pFarm, "Né khi máu dưới", 0.20, 0.90, 0.05, function() return Config.DodgeHp end, function(v) Config.DodgeHp = v end, pct)
-button(pFarm, "Thử né ngay", function()
-	task.spawn(function()
-		ensureDodgeButton()
-		local t0 = os.clock()
-		while Dodge.scanning and os.clock() - t0 < 4 do task.wait(0.1) end
-		if doDodge(true) then
-			Run.pendingToast = "Đã gửi lệnh né (" .. Dodge.method .. ")"
-		else
-			Run.pendingToast = "Không bấm được né: " .. Dodge.how
-		end
-	end)
-end)
+toggle(pFarm, "Lùi lên cao khi máu thấp", function() return State.SafeMode end, function(v) State.SafeMode = v end)
+slider(pFarm, "Lùi khi máu dưới", 0.10, 0.60, 0.05, function() return Config.SafeLow end, function(v) Config.SafeLow = v end, pct)
 
 section(pFarm, "NHIỆM VỤ VÀ PHẠM VI")
-toggle(pFarm, "Auto Quest", function() return State.Quest end, function(v) State.Quest = v end, "Nhận quest bằng tay 1 lần để script học")
-slider(pFarm, "Bán kính chế độ Quanh đây", 50, 800, 10, function() return Config.AroundRadius end, function(v) Config.AroundRadius = v end)
-slider(pFarm, "Cho phép đánh cao hơn level", 0, 60, 1, function() return Config.LevelMargin end, function(v) Config.LevelMargin = v end)
+toggle(pFarm, "Auto Quest", function() return State.Quest end, function(v) State.Quest = v end, "Nhận quest bằng tay 1 lần để học")
+slider(pFarm, "Bán kính Quanh đây", 50, 800, 10, function() return Config.AroundRadius end, function(v) Config.AroundRadius = v end)
+slider(pFarm, "Đánh quái cao hơn level", 0, 60, 1, function() return Config.LevelMargin end, function(v) Config.LevelMargin = v end)
 
 section(pFarm, "CHẨN ĐOÁN KHI KẸT")
-local diagInfo = infoBox(pFarm, 128)
+local diagInfo = infoBox(pFarm, 110)
 button(pFarm, "Chẩn đoán và copy", function()
 	Run.diag = diagText()
 	if setclipboard then pcall(setclipboard, Run.diag) end
@@ -1033,7 +1085,7 @@ end
 
 -- ===== Tab Khác (stats, hiệu năng, tiện ích) =====
 local pMisc = newPage("Khác")
-toggle(pMisc, "Đi trên nước", function() return State.WalkOnWater end, function(v) State.WalkOnWater = v end, "Tạo nền trong suốt khi đứng trên mặt nước")
+toggle(pMisc, "Đi trên nước", function() return State.WalkOnWater end, function(v) State.WalkOnWater = v end, "Nền vô hình dưới chân khi ở trên mặt nước")
 local statsInfoBox = infoBox(pMisc, 56)
 dropdown(pMisc, "Cộng điểm vào", function()
 	local arr = {}
@@ -1080,7 +1132,7 @@ end, "x%.2f")
 toggle(pMisc, "Tuyết rơi", function() return State.Snow end, function(v)
 	State.Snow = v
 	snowLayer.Visible = v
-end, "Chạm đáy menu để nhặt tuyết, lăn thành người tuyết")
+end, "Chỉ ở thanh trái, chạm đáy để nhặt tuyết")
 section(pMisc, "TIỆN ÍCH")
 button(pMisc, "Lưu cài đặt", function() toast(saveSettings() and "Đã lưu FrostFarm.json" or "Executor không có writefile") end)
 button(pMisc, "Nạp cài đặt", function() toast(loadSettings() and "Đã nạp, chạy lại script để thấy công tắc" or "Chưa có file") end)
@@ -1090,25 +1142,51 @@ button(pMisc, "Gỡ script", function()
 end)
 
 -- ===== Đi trên nước =====
--- GIẢ ĐỊNH CHƯA KIỂM CHỨNG: nước là Terrain water (RaycastResult.Material == Water). Nền trong suốt chỉ tồn tại khi đang đứng trên nước.
+-- GIẢ ĐỊNH CHƯA KIỂM CHỨNG: mặt nước là Terrain Water (Material == Water) hoặc Part không va chạm có tên chứa water/ocean (hoặc đúng là "sea").
+-- Tia bắn từ trên cao xuống: khi đang bơi, gốc tia nằm trong nước nên không thấy mặt nước. Kết quả dò ghi vào Run.waterInfo (xem ở nút Chẩn đoán).
 local waterPart
 do
 local waterRay = RaycastParams.new()
 waterRay.FilterType = Enum.RaycastFilterType.Exclude
+local nextInfo = 0
+local function isWater(res)
+	if res.Material == Enum.Material.Water then return true end
+	local i = res.Instance
+	if i and i:IsA("BasePart") and not i.CanCollide then
+		local n = i.Name:lower()
+		return n == "sea" or n:find("water", 1, true) ~= nil or n:find("ocean", 1, true) ~= nil
+	end
+	return false
+end
 bind(RunService.Heartbeat, function()
 	local me = State.WalkOnWater and hrp()
-	local hit
+	local surfY
 	if me then
 		waterRay.FilterDescendantsInstances = {lp.Character, waterPart}
-		local res = workspace:Raycast(me.Position, Vector3.new(0, -12, 0), waterRay)
-		if res and res.Material == Enum.Material.Water then hit = res end
-	end
-	if hit then
-		if not waterPart then
-			waterPart = mk("Part", {Name = "FrostWater", Anchored = true, CanCollide = true, CanQuery = false, Transparency = 1, Size = Vector3.new(14, 1, 14)})
+		local res = workspace:Raycast(me.Position + Vector3.new(0, 8, 0), Vector3.new(0, -56, 0), waterRay)
+		local water = res and isWater(res)
+		if water then surfY = res.Position.Y end
+		local now = os.clock()
+		if now >= nextInfo then
+			nextInfo = now + 0.5
+			if not res then
+				Run.waterInfo = "tia không trúng gì"
+			else
+				Run.waterInfo = string.format("%s | %s | CanCollide=%s | %s", res.Instance:GetFullName(), tostring(res.Material), tostring(res.Instance.CanCollide), water and "nhận là nước" or "không phải nước")
+			end
 		end
-		waterPart.CFrame = CFrame.new(me.Position.X, hit.Position.Y - 0.5, me.Position.Z)
+	end
+	if surfY then
+		if not waterPart then
+			waterPart = mk("Part", {Name = "FrostWater", Anchored = true, CanCollide = true, CanQuery = false, Transparency = 1, Size = Vector3.new(16, 1, 16)})
+		end
+		waterPart.CFrame = CFrame.new(me.Position.X, surfY - 0.5, me.Position.Z)
 		if waterPart.Parent ~= workspace then waterPart.Parent = workspace end
+		-- đang chìm hoặc bơi: nâng lên đứng trên nền (gốc nhân vật cao hơn mặt nước khoảng 3 studs khi đứng)
+		if me.Position.Y < surfY + 2.2 and me.Position.Y > surfY - 8 then
+			me.AssemblyLinearVelocity = Vector3.zero
+			me.CFrame = me.CFrame + Vector3.new(0, surfY + 3.2 - me.Position.Y, 0)
+		end
 	elseif waterPart and waterPart.Parent then
 		waterPart.Parent = nil
 	end
@@ -1134,14 +1212,10 @@ task.spawn(function()
 		local ratio = (h and h.MaxHealth > 0) and h.Health / h.MaxHealth or 0
 		TweenService:Create(hpFill, TweenInfo.new(0.25), {Size = UDim2.fromScale(math.clamp(ratio, 0, 1), 1), BackgroundColor3 = ratio < Config.SafeLow and C.red or C.good}):Play()
 		if win.Visible then
-			local modeText = ({Level = "Auto theo level", Around = "Quanh đây (" .. Config.AroundRadius .. " studs)", Manual = "Quái: " .. tostring(Config.TargetName), Boss = "Boss: " .. tostring(Config.BossName)})[Config.Mode]
-			local learned = "chưa (nhận quest bằng tay 1 lần)"
-			if type(Learned) == "table" then learned = tostring(Learned.Table) .. " #" .. tostring(Learned.Number) end
-			local gomText = State.Bring and string.format("Gom: tụ %d/%d (không quyền %d, xa %d)", Run.bring.moved + Run.bring.held, Run.bring.cand, Run.bring.notOwned, Run.bring.far) or "Gom: tắt"
-			farmInfo.Text = string.format("Trạng thái: %s\nChế độ: %s\nCấp %d  |  Giết %d  |  DPS %d  |  FPS %d\nĐòn: %s  |  Trúng thật %d%%\nTầm đứng: %.1f / %.1f studs  |  %s\nNé: %s  |  Quest: %s", Run.status, modeText, myLevel(), Run.kills,
-				math.floor(currentDps()), math.floor(fpsAvg), M1.seen and "theo config game" or "mặc định 0.5s", hitRate(), Run.reach, Config.FarmDist, gomText,
-				Dodge.btn and "đã thấy nút" or "chưa thấy nút", learned)
-			if Run.fired > 200 then Run.fired, Run.landed = Run.fired / 2, Run.landed / 2 end   -- tỉ lệ trúng chỉ tính theo đoạn gần đây
+			local gomText = State.Bring and string.format("Gom: tụ %d/%d  |  không quyền %d  |  giành %d", Run.bring.moved + Run.bring.held, Run.bring.cand, Run.bring.notOwned, Run.claimed) or "Gom: tắt"
+				farmInfo.Text = string.format("%s\nCấp %d  |  Giết %d  |  DPS %d  |  FPS %d\nĐứng %.1f/%.1f studs  |  Trúng %d%%  |  Nhịp x%.2f\n%s", Run.status, myLevel(), Run.kills,
+					math.floor(currentDps()), math.floor(fpsAvg), Run.reach, Config.FarmDist, hitRate(), Config.SpeedMul * Run.pace, gomText)
+				if Run.fired > 200 then Run.fired, Run.landed = Run.fired / 2, Run.landed / 2 end   -- tỉ lệ trúng chỉ tính theo đoạn gần đây
 			diagInfo.Text = Run.diag
 			statsInfoBox.Text = Run.statsText
 			local t = heldTool()
