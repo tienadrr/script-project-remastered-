@@ -51,10 +51,10 @@ local R = {
 local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 local Config = {
 	TweenSpeed = 160, FarArea = 350, FastHop = true,                                        -- CHƯA TINH CHỈNH
-	FarmDist = 8, FarmHeight = 3, FarmDistMin = 3, ReachStep = 2,                           -- tầm đứng cách quái: CHƯA TINH CHỈNH, tự canh khi bật "Tự canh tầm đánh"
+	FarmDist = 10, FarmHeight = 3, FarmDistMin = 3, ReachStep = 2,                           -- tầm đứng cách quái: CHƯA TINH CHỈNH, tự canh khi bật "Tự canh tầm đánh"
 	SpeedMul = 1.0, DefaultM1Gap = 0.5, UseComboGap = true, KillTimeout = 25, StuckTime = 5,
 	LevelMargin = 0, AroundRadius = 250, YLimit = 30000,                                    -- Galley Captain trong dump ở Y=130687
-	BringRadius = 250, BringMax = 8, BringMin = 3, SweepMaxDist = 600, SweepGap = 8,
+	BringRadius = 350, BringMax = 8, BringMin = 3, SweepMaxDist = 600, SweepGap = 8,
 	DodgeHp = 0.60, DodgeCooldown = 1.5,                                                    -- DodgeCooldown CHƯA BIẾT giá trị thật của game
 	UIScale = isMobile and 0.85 or 1,
 	SafeLow = 0.30, SafeHigh = 0.80, SafeLift = 90, SafeMax = 45,
@@ -64,25 +64,25 @@ local Config = {
 	Mode = "Level", TargetName = nil, BossName = nil,
 }
 local State = {
-	Farm = false, Quest = false, SafeMode = true, Noclip = false, ESP = false, Speed = false, InfJump = false,
-	AutoStat = false, Bring = false, Highlight = true, HideFx = false, LowGfx = false, NoRender = false, TpNoclip = false,
-	AutoDodge = true, AutoReach = true, Sweep = true, Snow = true, WalkOnWater = true,
+	Farm = false, Quest = false, SafeMode = false, Noclip = false, ESP = false, Speed = false, InfJump = false,
+	AutoStat = false, Bring = false, Highlight = true, HideFx = true, LowGfx = false, NoRender = false, TpNoclip = false,
+	AutoDodge = false, AutoReach = true, AutoPace = true, Claim = true, Sweep = true, Snow = true, WalkOnWater = true,
 	Skill = {Z = false, X = false, C = false, V = false},
 }
 local Run = {kills = 0, status = "Tắt", statsText = "Chưa đọc", info = nil, tpFails = 0, lastFail = "chưa có",
 	dmg = {}, brought = 0, pendingToast = nil, diag = "Bấm 'Chẩn đoán' khi farm bị kẹt",
-	reach = 0, fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
+	reach = 0, rev = 0, pace = 1, goodReach = 0, claimed = 0, learned = 0, waterInfo = "chưa dò", paceFired = 0, paceLanded = 0, lastClaim = 0, claimFail = setmetatable({}, {__mode = "k"}), claimAt = setmetatable({}, {__mode = "k"}), fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
 
 -- ===== Lưu / nạp =====
 local SAVE_FILE = "FrostFarm.json"
 local SAVE_CFG = {"TweenSpeed", "SpeedMul", "FarArea", "LevelMargin", "AroundRadius", "BringRadius", "BringMax", "WalkSpeed",
 	"SafeLow", "SafeHigh", "EspRange", "FpsCap", "Mode", "TargetName", "BossName", "TeleportMode", "StatChoice",
 	"FarmDist", "FarmHeight", "BringMin", "DodgeHp", "DodgeCooldown", "UIScale", "DodgeKey"}
-local SAVE_ST = {"Quest", "SafeMode", "Noclip", "ESP", "Speed", "InfJump", "AutoStat", "Bring", "Highlight", "HideFx",
-	"AutoDodge", "AutoReach", "Sweep", "Snow", "WalkOnWater"}
+local SAVE_ST = {"Quest", "Noclip", "ESP", "Speed", "InfJump", "AutoStat", "Bring", "Highlight",
+	"AutoReach", "AutoPace", "Claim", "Sweep", "Snow", "WalkOnWater"}
 local function saveSettings()
 	if not writefile then return false end
-	local d = {cfg = {}, st = {}, skill = {}}
+	local d = {ver = 3, cfg = {}, st = {}, skill = {}}
 	for _, k in ipairs(SAVE_CFG) do d.cfg[k] = Config[k] end
 	for _, k in ipairs(SAVE_ST) do d.st[k] = State[k] end
 	for k, v in pairs(State.Skill) do d.skill[k] = v end
@@ -92,8 +92,10 @@ local function loadSettings()
 	if not (isfile and readfile and isfile(SAVE_FILE)) then return false end
 	local ok, d = pcall(function() return HttpService:JSONDecode(readfile(SAVE_FILE)) end)
 	if not ok or type(d) ~= "table" then return false end
+	local fresh = d.ver == 3   -- file cũ: bỏ giá trị tầm đứng/gom cũ để dùng mặc định mới
 	for _, k in ipairs(SAVE_CFG) do
 		local v = d.cfg and d.cfg[k]
+		if (k == "FarmDist" or k == "BringRadius" or k == "BringMax") and not fresh then v = nil end
 		if v ~= nil and (type(v) == "number" or type(v) == "string") and (Config[k] == nil or type(Config[k]) == type(v)) then Config[k] = v end
 	end
 	for _, k in ipairs(SAVE_ST) do
@@ -108,7 +110,7 @@ loadSettings()
 -- file lưu cũ có thể chứa giá trị ngoài dải mới (ví dụ SpeedMul 0.3): kéo về dải hợp lệ
 local function clampCfg()
 	Config.SpeedMul = math.clamp(Config.SpeedMul, 0.5, 2)
-	Config.FarmDist = math.clamp(Config.FarmDist, Config.FarmDistMin, 14)
+	Config.FarmDist = math.clamp(Config.FarmDist, Config.FarmDistMin, 18)
 	Config.FarmHeight = math.clamp(Config.FarmHeight, 0, 12)
 	Config.BringMin = math.clamp(math.floor(Config.BringMin), 1, 8)
 	Config.BringRadius = math.clamp(Config.BringRadius, 50, 500)
@@ -198,22 +200,31 @@ end
 
 -- Bộ nhớ quái từng thấy: không phụ thuộc quái đang được stream, dùng để tự qua đảo khi đủ level
 local Known, Unreach, blacklist, bringBad = {}, {}, {}, {}
+local function learnMob(m, fromUnloaded)
+	local r = rootOf(m)
+	if r and m:FindFirstChildOfClass("Humanoid") and validPos(r.Position) then
+		local p = r.Position
+		local k = Known[m.Name]
+		if not k then
+			k = {spots = {}, fromUnloaded = fromUnloaded}
+			Known[m.Name] = k
+			if fromUnloaded then Run.learned = Run.learned + 1 end
+		end
+		k.level, k.boss = k.level or mobLevel(m), isBoss(m)
+		local near = false
+		for _, sp in ipairs(k.spots) do
+			if (sp.pos - p).Magnitude < 120 then near = true break end
+		end
+		if not near and #k.spots < 12 then k.spots[#k.spots + 1] = {pos = p, emptyUntil = 0} end
+	end
+end
+-- GIẢ ĐỊNH CHƯA KIỂM CHỨNG: quái xa bị game cất vào Workspace.Unloaded dưới dạng Model có Humanoid; học tên/level/vị trí để Auto theo level biết có quái cấp cao hơn
 local function scanKnown()
-	for m in pairs(mobs) do
-		local r = rootOf(m)
-		if r and m:FindFirstChildOfClass("Humanoid") and validPos(r.Position) then
-			local p = r.Position
-			local k = Known[m.Name]
-			if not k then
-				k = {spots = {}}
-				Known[m.Name] = k
-			end
-			k.level, k.boss = k.level or mobLevel(m), isBoss(m)
-			local near = false
-			for _, s in ipairs(k.spots) do
-				if (s.pos - p).Magnitude < 120 then near = true break end
-			end
-			if not near and #k.spots < 12 then k.spots[#k.spots + 1] = {pos = p, emptyUntil = 0} end
+	for m in pairs(mobs) do learnMob(m, false) end
+	local unl = workspace:FindFirstChild("Unloaded")
+	if unl then
+		for _, m in ipairs(unl:GetChildren()) do
+			if m:IsA("Model") then learnMob(m, true) end
 		end
 	end
 end
@@ -398,7 +409,15 @@ local function attack()
 		pcall(function() tool:Activate() end)
 	end
 	Run.fired = Run.fired + 1
-	nextHit = now + gap * Config.SpeedMul
+	if Run.fired < Run.paceFired then Run.paceFired, Run.paceLanded = Run.fired, Run.landed end   -- bộ đếm bị chia đôi để hiển thị
+	if State.AutoPace and Run.fired - Run.paceFired >= 20 then
+		-- đòn trúng thật thấp thì giãn nhịp (server bỏ đòn), trúng gần hết thì rút ngắn dần
+		local rate = (Run.landed - Run.paceLanded) / (Run.fired - Run.paceFired)
+		if rate < 0.65 then Run.pace = math.min(1.6, Run.pace * 1.08)
+		elseif rate > 0.9 then Run.pace = math.max(0.8, Run.pace * 0.96) end
+		Run.paceFired, Run.paceLanded = Run.fired, Run.landed
+	end
+	nextHit = now + gap * Config.SpeedMul * Run.pace
 end
 
 -- Skill: Z có sẵn chuỗi từ remote spy; skill khác học bằng cách bạn dùng tay 1 lần rồi script phát lại
@@ -880,7 +899,59 @@ local function sweepForMobs(name, mob)
 	return true
 end
 
-local reachClock = 0   -- lần cuối nới tầm đánh lên lại (giữ qua nhiều quái)
+-- Giành quyền điều khiển quái chưa thuộc về mình: nhảy sát quái, đợi isnetworkowner, rồi quay về chỗ đứng
+function Run.claimMobs(target, name, home)
+	if not isnetworkowner then return end
+	local now = os.clock()
+	if now - Run.lastClaim < 1.2 then return end
+	Run.lastClaim = now
+	local tr = rootOf(target)
+	local pt = tr and tr.Position
+	if not pt then return end
+	local list = {}
+	for m in pairs(mobs) do
+		if m ~= target and m.Name == name and alive(m) and (Run.claimFail[m] or 0) < now then
+			local r = rootOf(m)
+			if r and (r.Position - pt).Magnitude <= Config.BringRadius then
+				local owned = false
+				pcall(function() owned = isnetworkowner(r) end)
+				if not owned and Run.claimAt[m] and now - Run.claimAt[m] < 6 then
+					Run.claimFail[m] = now + 30   -- vừa giành xong mà mất lại ngay: server không cho giữ, thôi
+				elseif not owned then
+					list[#list + 1] = {m = m, d = (r.Position - pt).Magnitude}
+				end
+			end
+		end
+	end
+	if #list == 0 then return end
+	table.sort(list, function(x, y) return x.d < y.d end)
+	for i = 1, math.min(#list, 3) do
+		local e = list[i]
+		local me, r = hrp(), rootOf(e.m)
+		if not (Alive and State.Farm and me and r and alive(e.m)) then break end
+		me.AssemblyLinearVelocity = Vector3.zero
+		me.CFrame = CFrame.new(r.Position + Vector3.new(0, 3, 4))
+		local got, t1 = false, os.clock()
+		while os.clock() - t1 < 0.5 do
+			task.wait(0.05)
+			local r2 = rootOf(e.m)
+			if not r2 then break end
+			pcall(function() got = isnetworkowner(r2) end)
+			if got then break end
+		end
+		if got then
+			Run.claimed = Run.claimed + 1
+			Run.claimAt[e.m] = os.clock()
+			bringBad[e.m] = nil
+		else
+			Run.claimFail[e.m] = os.clock() + 15
+		end
+	end
+	local me = hrp()
+	if me then me.CFrame = home end
+end
+
+Run.reachLock = 0   -- khoá thử tầm xa hơn tới thời điểm này
 local function farmStep()
 	local me, h = hrp(), hum()
 	if not (me and h) or h.Health <= 0 then task.wait(1) return end
@@ -935,11 +1006,13 @@ local function farmStep()
 	end
 
 	setTargetHighlight(mob)
+	local rev, probing = Run.rev, false   -- Run.rev đổi (bật/tắt/chỉnh trong menu) => thoát vòng đánh, chọn lại ngay
+	if Run.reach > Config.FarmDist then Run.reach = Config.FarmDist end
 	local anchor = er.Position   -- điểm tụ: đứng yên, chỉ dời khi mục tiêu bị kéo đi xa > 10 studs
 	local t0 = os.clock()
 	local lastBring, lastHp, lastHit, lastAdj = 0, eh and eh.Health or 0, t0, t0
 	local myHp, lastHurt, resumeAt = h.Health, 0, 0
-	while Alive and State.Farm and alive(mob) and os.clock() - t0 < Config.KillTimeout do
+	while Alive and State.Farm and Run.rev == rev and alive(mob) and os.clock() - t0 < Config.KillTimeout do
 		me, h = hrp(), hum()
 		if not me or not h or h.Health <= 0 then break end
 		local now = os.clock()
@@ -963,6 +1036,7 @@ local function farmStep()
 			lastBring = now
 			if (er.Position - anchor).Magnitude > 10 then anchor = er.Position end
 			bringMobs(mob, name, anchor)
+			if State.Claim and Run.bring.notOwned > 0 then Run.claimMobs(mob, name, place()) end
 		end
 		if eh then
 			if eh.Health < lastHp then
@@ -972,15 +1046,24 @@ local function farmStep()
 			end
 			lastHp = eh.Health
 		end
-		-- tự canh tầm đánh: không trúng thì lại gần, trúng đều thì nới dần về mức cấu hình
+		-- tự canh tầm đánh (leo dốc): thử xa hơn 1 stud, trúng đều thì giữ, trượt thì quay lại mức tốt và khoá 20s
 		if State.AutoReach then
 			local probe = 1.0 + (M1.comboGap or 0.5)
-			if now - math.max(lastHit, lastAdj) > probe and Run.reach > Config.FarmDistMin then   -- mỗi lần lại gần phải đợi đủ thời gian xem có trúng chưa
+			local sinceAdj = now - lastAdj
+			if probing then
+				if lastHit > lastAdj then
+					if sinceAdj > 2 then Run.goodReach, probing, lastAdj = Run.reach, false, now end
+				elseif sinceAdj > probe + 0.5 then
+					Run.reach = math.max(Config.FarmDistMin, Run.goodReach > 0 and Run.goodReach or Run.reach - Config.ReachStep)
+					probing, Run.reachLock, lastAdj = false, now + 20, now
+				end
+			elseif now - math.max(lastHit, lastAdj) > probe and Run.reach > Config.FarmDistMin then
 				Run.reach = math.max(Config.FarmDistMin, Run.reach - Config.ReachStep)
-				lastAdj = now
-			elseif now - lastHit < 1 and now - reachClock > 25 and Run.reach < Config.FarmDist then
-				Run.reach = math.min(Config.FarmDist, Run.reach + 0.5)
-				reachClock = now
+				Run.goodReach, lastAdj = 0, now
+			elseif lastHit > lastAdj and sinceAdj > 2 and now >= Run.reachLock and Run.reach < Config.FarmDist then
+				Run.goodReach = Run.reach
+				Run.reach = math.min(Config.FarmDist, Run.reach + 1)
+				probing, lastAdj = true, now
 			end
 		end
 		-- máu quái không giảm quá StuckTime giây: coi là quái ảo / không đánh tới, bỏ qua
@@ -999,6 +1082,7 @@ local function farmStep()
 		task.wait()
 	end
 	setTargetHighlight(nil)
+	if probing and lastHit <= lastAdj and Run.goodReach > 0 then Run.reach = Run.goodReach end
 	if not alive(mob) then
 		Run.kills = Run.kills + 1
 	elseif State.Farm and os.clock() - t0 >= Config.KillTimeout then
@@ -1204,10 +1288,22 @@ local function sweepSpam()
 	for _, c in ipairs(workspace:GetChildren()) do
 		if c.Name == "SlashHit" or c.Name == "DamageCounterHolder" then pcall(function() c:Destroy() end) end
 	end
+	task.spawn(function()   -- tắt luôn hiệu ứng đã có sẵn (chỉ tắt, không xoá)
+		for i, d in ipairs(workspace:GetDescendants()) do
+			if not Alive or not State.HideFx then return end
+			if d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then pcall(function() d.Enabled = false end) end
+			if i % 500 == 0 then task.wait() end
+		end
+	end)
 end
 bind(workspace.ChildAdded, function(c)
 	if State.HideFx and (c.Name == "SlashHit" or c.Name == "DamageCounterHolder") then
 		task.defer(function() pcall(function() c:Destroy() end) end)
+	end
+end)
+bind(workspace.DescendantAdded, function(d)
+	if State.HideFx and (d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Explosion")) then
+		task.defer(function() pcall(function() d:Destroy() end) end)   -- kể cả hiệu ứng di chuyển / vệt của chính mình
 	end
 end)
 local function applyRender(on) pcall(function() RunService:Set3dRenderingEnabled(not on) end) end
@@ -1217,13 +1313,28 @@ local function applyFpsCap(v) if setfpscap then pcall(setfpscap, (v and v > 0) a
 local function spectate(pl)
 	local cam = workspace.CurrentCamera
 	if not cam then return end
+	Run.specTok = (Run.specTok or 0) + 1
+	local tok = Run.specTok
 	local h = pl and pl.Character and pl.Character:FindFirstChildOfClass("Humanoid") or (not pl and hum())
-	if h then
-		cam.CameraSubject = h
-		if pl then toast("Đang xem " .. pl.DisplayName) end
-	else
+	if not h then
 		toast("Chưa tải nhân vật người này")
+		return
 	end
+	cam.CameraSubject = h
+	if not pl then return end
+	toast("Đang xem " .. pl.DisplayName)
+	task.spawn(function()   -- người kia thoát / chết / hồi sinh: tự theo nhân vật mới hoặc trả camera về mình, không để camera kẹt vào Humanoid đã bị huỷ
+		while Alive and Run.specTok == tok do
+			task.wait(0.4)
+			if not pl.Parent then
+				spectate(nil)
+				return
+			end
+			local cur = pl.Character and pl.Character:FindFirstChildOfClass("Humanoid")
+			local c2 = workspace.CurrentCamera
+			if cur and c2 and c2.CameraSubject ~= cur then c2.CameraSubject = cur end
+		end
+	end)
 end
 local function tpToPlayer(pl)
 	local r = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
@@ -1284,6 +1395,8 @@ local function diagText()
 		string.format("Tầm đánh: đang %.1f / cấu hình %.1f studs | cao %.1f | trúng thật %d%% (%d/%d)", Run.reach, Config.FarmDist, Config.FarmHeight, hitRate(), Run.landed, Run.fired),
 		string.format("Gom lần cuối: ứng viên %d, vừa kéo %d, đã tụ sẵn %d, không có quyền %d, quá bán kính %d | quét spawn %d lần", b.cand, b.moved, b.held, b.notOwned, b.far, Run.sweeps),
 		string.format("Né: %s | cách bấm gần nhất: %s | đã bấm %d, lỗi %d", Dodge.how, Dodge.method, Dodge.count, Dodge.fails),
+		string.format("Nhịp tự chỉnh x%.2f | lấy quyền thành công %d lần | học từ Unloaded %d loại", Run.pace, Run.claimed, Run.learned),
+		"Nước: " .. Run.waterInfo,
 	}, "\n")
 end
 
