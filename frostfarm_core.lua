@@ -1,0 +1,1289 @@
+--[[
+  Frost Farm | Project Remastered (PlaceId 75616037906915)
+  Dữ liệu từ pr_dump.txt, pr_dump2.txt, pr_dump3.txt. CHƯA CHẠY THỬ trong game (chỉ mới kiểm cú pháp và chạy thử logic trong môi trường giả).
+  Bản này: đứng xa quái + tự canh tầm đánh, tự né khi máu thấp (tìm nút "Né" trên màn hình), gom quái có số liệu + quét điểm spawn, menu mới.
+  RightShift hoặc bấm vào viên thuốc có avatar để mở/thu menu. Chạy lại sẽ tự gỡ bản cũ.
+]]
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local TeleportService = game:GetService("TeleportService")
+local lp = Players.LocalPlayer
+
+if game.PlaceId ~= 75616037906915 then
+	warn("[FrostFarm] PlaceId khác dump (75616037906915), dừng.")
+	return
+end
+
+local env = (getgenv and getgenv()) or _G
+if env.PRHubUnload then pcall(env.PRHubUnload) end
+if env.FrostFarmUnload then pcall(env.FrostFarmUnload) end
+
+local Alive = true
+local conns = {}
+local function bind(sig, fn)
+	local c = sig:Connect(fn)
+	conns[#conns + 1] = c
+	return c
+end
+
+local Remotes = RS:WaitForChild("Remotes", 15)
+local EnemiesFolder = workspace:WaitForChild("Enemies", 15)
+if not Remotes or not EnemiesFolder then
+	warn("[FrostFarm] thiếu ReplicatedStorage.Remotes hoặc Workspace.Enemies, dừng.")
+	return
+end
+local NPCFolder = workspace:FindFirstChild("NPCs")
+local MapFolder = workspace:FindFirstChild("Map")
+local R = {
+	SkillState = Remotes:FindFirstChild("SkillState"),
+	CommF_ = Remotes:FindFirstChild("CommF_"),
+	AddStat = Remotes:FindFirstChild("RequestAddStat"),
+	QuestRequest = Remotes:FindFirstChild("QuestRequest"),
+}
+
+local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
+local Config = {
+	TweenSpeed = 160, FarArea = 350, FastHop = true,                                        -- CHƯA TINH CHỈNH
+	FarmDist = 8, FarmHeight = 3, FarmDistMin = 3, ReachStep = 2,                           -- tầm đứng cách quái: CHƯA TINH CHỈNH, tự canh khi bật "Tự canh tầm đánh"
+	SpeedMul = 1.0, DefaultM1Gap = 0.5, UseComboGap = true, KillTimeout = 25, StuckTime = 5,
+	LevelMargin = 0, AroundRadius = 250, YLimit = 30000,                                    -- Galley Captain trong dump ở Y=130687
+	BringRadius = 250, BringMax = 8, BringMin = 3, SweepMaxDist = 600, SweepGap = 8,
+	DodgeHp = 0.60, DodgeCooldown = 1.5,                                                    -- DodgeCooldown CHƯA BIẾT giá trị thật của game
+	UIScale = isMobile and 0.85 or 1,
+	SafeLow = 0.30, SafeHigh = 0.80, SafeLift = 90, SafeMax = 45,
+	SkillHold = 0.05, SkillUpdates = 11, SkillInterval = 0.045, SkillCooldown = 8,          -- theo remote spy lần 3
+	TeleportMode = "instant", GlideTime = 1, StreamWait = 1, ZoneRadius = 700,
+	WalkSpeed = 40, EspRange = 1500, EspMax = 40, StatChoice = "Melee", FpsCap = 0,
+	Mode = "Level", TargetName = nil, BossName = nil,
+}
+local State = {
+	Farm = false, Quest = false, SafeMode = true, Noclip = false, ESP = false, Speed = false, InfJump = false,
+	AutoStat = false, Bring = false, Highlight = true, HideFx = false, LowGfx = false, NoRender = false, TpNoclip = false,
+	AutoDodge = true, AutoReach = true, Sweep = true,
+	Skill = {Z = false, X = false, C = false, V = false},
+}
+local Run = {kills = 0, status = "Tắt", statsText = "Chưa đọc", info = nil, tpFails = 0, lastFail = "chưa có",
+	dmg = {}, brought = 0, pendingToast = nil, diag = "Bấm 'Chẩn đoán' khi farm bị kẹt",
+	reach = 0, fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
+
+-- ===== Lưu / nạp =====
+local SAVE_FILE = "FrostFarm.json"
+local SAVE_CFG = {"TweenSpeed", "SpeedMul", "FarArea", "LevelMargin", "AroundRadius", "BringRadius", "BringMax", "WalkSpeed",
+	"SafeLow", "SafeHigh", "EspRange", "FpsCap", "Mode", "TargetName", "BossName", "TeleportMode", "StatChoice",
+	"FarmDist", "FarmHeight", "BringMin", "DodgeHp", "DodgeCooldown", "UIScale", "DodgeKey"}
+local SAVE_ST = {"Quest", "SafeMode", "Noclip", "ESP", "Speed", "InfJump", "AutoStat", "Bring", "Highlight", "HideFx",
+	"AutoDodge", "AutoReach", "Sweep"}
+local function saveSettings()
+	if not writefile then return false end
+	local d = {cfg = {}, st = {}, skill = {}}
+	for _, k in ipairs(SAVE_CFG) do d.cfg[k] = Config[k] end
+	for _, k in ipairs(SAVE_ST) do d.st[k] = State[k] end
+	for k, v in pairs(State.Skill) do d.skill[k] = v end
+	return pcall(writefile, SAVE_FILE, HttpService:JSONEncode(d))
+end
+local function loadSettings()
+	if not (isfile and readfile and isfile(SAVE_FILE)) then return false end
+	local ok, d = pcall(function() return HttpService:JSONDecode(readfile(SAVE_FILE)) end)
+	if not ok or type(d) ~= "table" then return false end
+	for _, k in ipairs(SAVE_CFG) do
+		local v = d.cfg and d.cfg[k]
+		if v ~= nil and (type(v) == "number" or type(v) == "string") and (Config[k] == nil or type(Config[k]) == type(v)) then Config[k] = v end
+	end
+	for _, k in ipairs(SAVE_ST) do
+		if d.st and type(d.st[k]) == "boolean" then State[k] = d.st[k] end
+	end
+	for k in pairs(State.Skill) do
+		if d.skill and type(d.skill[k]) == "boolean" then State.Skill[k] = d.skill[k] end
+	end
+	return true
+end
+loadSettings()
+-- file lưu cũ có thể chứa giá trị ngoài dải mới (ví dụ SpeedMul 0.3): kéo về dải hợp lệ
+local function clampCfg()
+	Config.SpeedMul = math.clamp(Config.SpeedMul, 0.5, 2)
+	Config.FarmDist = math.clamp(Config.FarmDist, Config.FarmDistMin, 14)
+	Config.FarmHeight = math.clamp(Config.FarmHeight, 0, 12)
+	Config.BringMin = math.clamp(math.floor(Config.BringMin), 1, 8)
+	Config.BringRadius = math.clamp(Config.BringRadius, 50, 500)
+	Config.DodgeHp = math.clamp(Config.DodgeHp, 0.2, 0.9)
+	Config.DodgeCooldown = math.clamp(Config.DodgeCooldown, 0.5, 5)
+	Config.UIScale = math.clamp(Config.UIScale, 0.6, 1.2)
+end
+clampCfg()
+Run.reach = Config.FarmDist
+
+-- ===== Helper =====
+local function char() return lp.Character end
+local function hrp() local c = char(); return c and c:FindFirstChild("HumanoidRootPart") end
+local function hum() local c = char(); return c and c:FindFirstChildOfClass("Humanoid") end
+local function heldTool() local c = char(); return c and c:FindFirstChildOfClass("Tool") end
+local function myLevel() local v = lp:FindFirstChild("Level"); return (v and tonumber(v.Value)) or 1 end
+
+local C = {
+	bg = Color3.fromRGB(11, 17, 30), side = Color3.fromRGB(14, 22, 38), card = Color3.fromRGB(20, 30, 50),
+	card2 = Color3.fromRGB(26, 39, 64), hover = Color3.fromRGB(33, 49, 80), accent = Color3.fromRGB(140, 205, 245),
+	red = Color3.fromRGB(212, 74, 86), good = Color3.fromRGB(98, 208, 150), text = Color3.fromRGB(230, 238, 250),
+	sub = Color3.fromRGB(132, 152, 184), off = Color3.fromRGB(50, 66, 96), dark = Color3.fromRGB(9, 14, 26),
+	line = Color3.fromRGB(70, 94, 140),
+}
+local function mk(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	if parent then o.Parent = parent end
+	return o
+end
+local function round(o, r)
+	mk("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o)
+	return o
+end
+
+local gui = mk("ScreenGui", {Name = "FrostFarm", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, IgnoreGuiInset = true, DisplayOrder = 999})
+if syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
+gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+local toastL = mk("TextLabel", {BackgroundColor3 = C.card, TextColor3 = C.text, Font = Enum.Font.GothamMedium, TextSize = 13, AutomaticSize = Enum.AutomaticSize.X,
+	Size = UDim2.fromOffset(0, 32), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, -40), Visible = false, ZIndex = 60, Text = ""}, gui)
+round(toastL, 16)
+mk("UIPadding", {PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16)}, toastL)
+mk("UIStroke", {Color = C.accent, Thickness = 1}, toastL)
+local toastToken = 0
+local function toast(text)
+	toastToken = toastToken + 1
+	local mine = toastToken
+	toastL.Text, toastL.Visible = text, true
+	toastL.Position = UDim2.new(0.5, 0, 0, -40)
+	TweenService:Create(toastL, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position = UDim2.new(0.5, 0, 0, 12)}):Play()
+	task.delay(2.4, function()
+		if mine ~= toastToken then return end
+		TweenService:Create(toastL, TweenInfo.new(0.2), {Position = UDim2.new(0.5, 0, 0, -40)}):Play()
+		task.delay(0.22, function()
+			if mine == toastToken then toastL.Visible = false end
+		end)
+	end)
+end
+
+-- ===== Quái =====
+local mobs = {}
+for _, m in ipairs(EnemiesFolder:GetChildren()) do mobs[m] = true end
+bind(EnemiesFolder.ChildAdded, function(m) mobs[m] = true end)
+bind(EnemiesFolder.ChildRemoved, function(m) mobs[m] = nil end)
+
+local function rootOf(m) return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart end
+local function alive(m)
+	if not (m and m.Parent) then return false end
+	local h = m:FindFirstChildOfClass("Humanoid")
+	return h ~= nil and h.Health > 0 and rootOf(m) ~= nil
+end
+local function validPos(p) return math.abs(p.Y) < Config.YLimit end
+local function isBoss(m) return m:GetAttribute("IsBoss") == true end
+local function mobLevel(m)
+	local s = m:GetAttribute("SpawnPartName")
+	if type(s) == "string" then
+		local lv = tonumber(string.match(s, "Lv%.%s*(%d+)"))
+		if lv then return lv end
+	end
+	local a = m:GetAttribute("Level")
+	if type(a) == "number" and a > 1 then return a end
+	local v = m:FindFirstChild("Level")
+	if v and v:IsA("ValueBase") and type(v.Value) == "number" and v.Value > 1 then return v.Value end
+	return nil
+end
+
+-- Bộ nhớ quái từng thấy: không phụ thuộc quái đang được stream, dùng để tự qua đảo khi đủ level
+local Known, Unreach, blacklist, bringBad = {}, {}, {}, {}
+local function scanKnown()
+	for m in pairs(mobs) do
+		local r = rootOf(m)
+		if r and m:FindFirstChildOfClass("Humanoid") and validPos(r.Position) then
+			local p = r.Position
+			local k = Known[m.Name]
+			if not k then
+				k = {spots = {}}
+				Known[m.Name] = k
+			end
+			k.level, k.boss = k.level or mobLevel(m), isBoss(m)
+			local near = false
+			for _, s in ipairs(k.spots) do
+				if (s.pos - p).Magnitude < 120 then near = true break end
+			end
+			if not near and #k.spots < 12 then k.spots[#k.spots + 1] = {pos = p, emptyUntil = 0} end
+		end
+	end
+end
+scanKnown()
+task.spawn(function()
+	while Alive do
+		task.wait(2)
+		scanKnown()
+	end
+end)
+
+local function markUnreachable(name, secs, why)
+	Unreach[name] = os.clock() + secs
+	Run.lastFail = name .. ": " .. why
+	toast("Bỏ qua " .. name .. ": " .. why)
+end
+
+local function pickType()
+	if Config.Mode == "Manual" then return Config.TargetName end
+	if Config.Mode == "Boss" then return Config.BossName end
+	local lv, now = myLevel() + Config.LevelMargin, os.clock()
+	local best, bestLv, lowest, lowestLv
+	for name, k in pairs(Known) do
+		if not k.boss and k.level and (Unreach[name] or 0) < now then
+			if k.level <= lv and (not bestLv or k.level > bestLv) then best, bestLv = name, k.level end
+			if not lowestLv or k.level < lowestLv then lowest, lowestLv = name, k.level end
+		end
+	end
+	return best or lowest
+end
+
+local function nearestMob(filter)
+	local me = hrp()
+	if not me then return end
+	local best, bd, now = nil, math.huge, os.clock()
+	for m in pairs(mobs) do
+		if (blacklist[m] or 0) < now and alive(m) and filter(m) then
+			local p = rootOf(m).Position
+			local d = (p - me.Position).Magnitude
+			if validPos(p) and d < bd then best, bd = m, d end
+		end
+	end
+	return best
+end
+
+-- Đếm quái cùng loại còn sống đang nạp trong Enemies (quanh một điểm nếu có)
+local function countLoaded(name, centre, radius)
+	local n = 0
+	for m in pairs(mobs) do
+		if m.Name == name and alive(m) then
+			if not centre or (rootOf(m).Position - centre).Magnitude <= radius then n = n + 1 end
+		end
+	end
+	return n
+end
+
+-- ===== Teleport =====
+local function groundPos(pos, up, down)
+	local ex = {EnemiesFolder}
+	if char() then ex[#ex + 1] = char() end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = ex
+	local res = workspace:Raycast(pos + Vector3.new(0, up, 0), Vector3.new(0, -(up + down), 0), params)
+	return res and (res.Position + Vector3.new(0, 5, 0)) or (pos + Vector3.new(0, 6, 0))
+end
+
+local lastTp = 0
+local function teleportTo(target)
+	local gap = os.clock() - lastTp
+	if gap < 0.15 then task.wait(0.15 - gap) end
+	lastTp = os.clock()
+	local me = hrp()
+	if not me then return false end
+	if (target - me.Position).Magnitude > 1200 then
+		-- chỉ đợi map stream khi đi xa, đi gần thì không cần
+		local done = false
+		task.spawn(function()
+			pcall(function() lp:RequestStreamAroundAsync(target) end)
+			done = true
+		end)
+		local t0 = os.clock()
+		while not done and os.clock() - t0 < Config.StreamWait do task.wait() end
+		me = hrp()
+		if not me then return false end
+	end
+	local dest = CFrame.new(target) * me.CFrame.Rotation
+	if Config.TeleportMode == "glide" then
+		State.TpNoclip = true
+		local tw = TweenService:Create(me, TweenInfo.new(Config.GlideTime, Enum.EasingStyle.Linear), {CFrame = dest})
+		tw:Play()
+		tw.Completed:Wait()
+		State.TpNoclip = false
+	else
+		local cam = workspace.CurrentCamera
+		local delta = dest.Position - me.Position
+		pcall(function()
+			me.Anchored = true
+			me.AssemblyLinearVelocity = Vector3.zero
+			me.CFrame = dest
+			if cam then cam.CFrame = cam.CFrame + delta end   -- dời camera cùng frame để khỏi giật
+			task.wait(0.05)
+		end)
+		me.Anchored = false
+		me.AssemblyLinearVelocity = Vector3.zero
+	end
+	task.wait(0.12)
+	me = hrp()
+	return me ~= nil and (me.Position - target).Magnitude <= 80
+end
+
+local function reach(pos)
+	if teleportTo(pos) then Run.tpFails = 0 return true end
+	local prev = Config.TeleportMode
+	Config.TeleportMode = "glide"
+	local ok = teleportTo(pos)
+	Config.TeleportMode = prev
+	if ok then Run.tpFails = 0 return true end
+	Run.tpFails = Run.tpFails + 1
+	local me = hrp()
+	Run.lastFail = string.format("TP thất bại, cách đích %d studs | zone=%s | khoá=%s", me and math.floor((me.Position - pos).Magnitude) or -1,
+		tostring(lp:GetAttribute("CurrentZone")), tostring(lp:GetAttribute("ZoneLocked")))
+	return false
+end
+
+-- ===== Chiến đấu =====
+local toolCache
+task.spawn(function()
+	while Alive do
+		toolCache = heldTool()
+		task.wait(0.25)
+	end
+end)
+local function equipCombat()
+	local h, bp = hum(), lp:FindFirstChildOfClass("Backpack")
+	local t = bp and bp:FindFirstChild("Combat")
+	if t and h then h:EquipTool(t) end
+	return heldTool()
+end
+
+-- Nhịp đòn thường lấy từ phản hồi RequestConfig (table có Cooldowns / ComboCooldown / M1Name)
+local M1, cfgTool = {name = "CM1", gaps = nil, comboGap = nil, seen = false}, nil
+local function hookToolConfig(tool)
+	if cfgTool == tool then return end
+	cfgTool = tool
+	for _, n in ipairs({"RemoteEvent", "Remote"}) do
+		local re = tool:FindFirstChild(n)
+		if re and re:IsA("RemoteEvent") then
+			bind(re.OnClientEvent, function(...)
+				for i = 1, select("#", ...) do
+					local v = select(i, ...)
+					if type(v) == "table" and (v.Cooldowns or v.ComboCooldown or v.M1Name) then
+						if type(v.Cooldowns) == "table" then M1.gaps = v.Cooldowns end
+						if tonumber(v.ComboCooldown) then M1.comboGap = tonumber(v.ComboCooldown) end
+						if type(v.M1Name) == "string" then M1.name = v.M1Name end
+						M1.seen = true
+					end
+				end
+			end)
+		end
+	end
+	local re = tool:FindFirstChild("RemoteEvent")
+	if re then pcall(function() re:FireServer("RequestConfig") end) end
+end
+
+local combo, nextHit = 0, 0
+local function attack()
+	local now = os.clock()
+	if now < nextHit then return end
+	local tool = heldTool() or equipCombat()
+	if not tool or tool:GetAttribute("SkillBusy") or tool:GetAttribute("UsingSkill") then return end
+	hookToolConfig(tool)
+	local gap = Config.DefaultM1Gap
+	if tool.Name == "Combat" then
+		local r = tool:FindFirstChild("RemoteEvent")
+		if not r then return end
+		combo = combo % 4 + 1
+		r:FireServer(M1.name, combo)
+		if M1.gaps then gap = tonumber(M1.gaps[combo] or M1.gaps[1]) or gap end
+		if combo == 4 and Config.UseComboGap and M1.comboGap then gap = gap + M1.comboGap end
+	else
+		pcall(function() tool:Activate() end)
+	end
+	Run.fired = Run.fired + 1
+	nextHit = now + gap * Config.SpeedMul
+end
+
+-- Skill: Z có sẵn chuỗi từ remote spy; skill khác học bằng cách bạn dùng tay 1 lần rồi script phát lại
+local Recorded, rec, Learned, skillCd, skillRunning = {}, nil, nil, {}, {}
+local function deepCopy(t)
+	if type(t) ~= "table" then return t end
+	local o = {}
+	for k, v in pairs(t) do o[k] = deepCopy(v) end
+	return o
+end
+if hookmetamethod and getnamecallmethod then
+	local old
+	old = hookmetamethod(game, "__namecall", function(self, ...)
+		local method = getnamecallmethod()
+		if Alive and (method == "FireServer" or method == "InvokeServer") and not (checkcaller and checkcaller()) then
+			if self == R.QuestRequest and method == "InvokeServer" then
+				local a, b = ...
+				if a == "StartQuest" and type(b) == "table" then Learned = deepCopy(b) end
+			elseif self == R.SkillState or (toolCache and self.Parent == toolCache and self.Name == "Remote") then
+				local pk = table.pack(...)
+				if rec and os.clock() - rec.t0 > 6 then rec = nil end
+				if not rec and self == R.SkillState and (pk[1] == "HoldStart" or pk[1] == "ActionStart") and type(pk[2]) == "string" then
+					rec = {key = pk[2], tool = toolCache and toolCache.Name or "?", steps = {}, t0 = os.clock()}
+				end
+				if rec then
+					rec.steps[#rec.steps + 1] = {r = (self == R.SkillState) and "SkillState" or self.Name, n = pk.n, a = pk, t = os.clock() - rec.t0}
+					if self == R.SkillState and pk[1] == "ActionEnd" then
+						Recorded[rec.tool .. "/" .. rec.key] = rec.steps
+						Run.pendingToast = "Đã học skill " .. rec.tool .. "/" .. rec.key
+						rec = nil
+					end
+				end
+			end
+		end
+		return old(self, ...)
+	end)
+end
+
+local function replay(tool, steps, dir)
+	local last = 0
+	for _, st in ipairs(steps) do
+		if st.t > last then task.wait(math.min(st.t - last, 1.5)) end
+		last = st.t
+		local r = (st.r == "SkillState") and R.SkillState or tool:FindFirstChild(st.r)
+		if r then
+			local args = {}
+			for i = 1, st.n do
+				local v = st.a[i]
+				if typeof(v) == "Vector3" and math.abs(v.Magnitude - 1) < 0.25 then v = dir end
+				args[i] = v
+			end
+			pcall(function() r:FireServer(table.unpack(args, 1, st.n)) end)
+		end
+	end
+end
+local function defaultZ(tool, dir)
+	local r = tool:FindFirstChild("Remote")
+	if not (r and R.SkillState) then return end
+	R.SkillState:FireServer("HoldStart", "Z", 0)
+	r:FireServer("Z", "update", dir)
+	task.wait(Config.SkillHold)
+	R.SkillState:FireServer("ActionStart", "Z", 0.5)
+	r:FireServer("CancelHold", dir)
+	R.SkillState:FireServer("HoldEnd", "Z", 0)
+	for _ = 1, Config.SkillUpdates do
+		r:FireServer("Z", "update", dir)
+		task.wait(Config.SkillInterval)
+	end
+	R.SkillState:FireServer("ActionEnd", "Z", 0)
+end
+local function skillReady(key)
+	local tool = heldTool()
+	if not tool then return false end
+	local id = tool.Name .. "/" .. key
+	if skillRunning[id] or tool:GetAttribute("SkillBusy") or tool:GetAttribute("UsingSkill") then return false end
+	return (Recorded[id] ~= nil or id == "Combat/Z") and os.clock() >= (skillCd[id] or 0)
+end
+local function playSkill(key, dir)
+	local tool = heldTool()
+	if not tool then return end
+	local id = tool.Name .. "/" .. key
+	skillRunning[id] = true
+	skillCd[id] = os.clock() + (tonumber(tool:GetAttribute("CooldownDuration_" .. key)) or Config.SkillCooldown)
+	pcall(function()
+		if Recorded[id] then replay(tool, Recorded[id], dir) else defaultZ(tool, dir) end
+	end)
+	skillRunning[id] = false
+end
+
+-- Yêu cầu mastery từng skill: đọc từ ModuleScript SkillSetup của tool đang cầm
+local defsCache, defsAt, defsTool = {}, 0, nil
+local function skillDefs(tool)
+	if defsTool == tool and os.clock() - defsAt < 10 then return defsCache end
+	defsTool, defsAt, defsCache = tool, os.clock(), {}
+	local m = tool and tool:FindFirstChild("SkillSetup")
+	local ok, data = false, nil
+	if m and m:IsA("ModuleScript") then ok, data = pcall(require, m) end
+	if not ok or type(data) ~= "table" then return defsCache end
+	local function walk(t, name, depth)
+		if depth > 3 then return end
+		if type(t.RequiredMastery) == "number" then
+			defsCache[#defsCache + 1] = {key = tostring(typeof(t.KeyCode) == "EnumItem" and t.KeyCode.Name or name), req = t.RequiredMastery}
+		end
+		for k, v in pairs(t) do
+			if type(v) == "table" then walk(v, tostring(k), depth + 1) end
+		end
+	end
+	walk(data, "?", 0)
+	table.sort(defsCache, function(a, b) return a.req < b.req end)
+	return defsCache
+end
+local function masteryOf(tool)
+	local v = tool and tool:FindFirstChild("Mastery")
+	if v and v:IsA("ValueBase") then return v.Value end
+	return tool and lp:GetAttribute("Mastery_" .. tool.Name)
+end
+
+-- ===== Né =====
+-- Tên remote / phím né CHƯA có trong dump nên KHÔNG gọi remote tự đặt. Script tìm nút GUI có chữ "Né"
+-- (thấy trên màn hình) trong PlayerGui rồi bấm nút đó. Chưa kiểm chứng: dùng nút "Thử né" trong menu để xác nhận.
+-- PC không có nút: đặt Config.DodgeKey = "Q" (tên Enum.KeyCode) cho đúng phím né của game.
+local GuiService = game:GetService("GuiService")
+local okVim, VIM = pcall(function() return game:GetService("VirtualInputManager") end)
+if not okVim then VIM = nil end
+local Dodge = {btn = nil, label = nil, how = "chưa tìm", last = 0, count = 0, fails = 0, scanning = false, nextScan = 0, method = "chưa bấm lần nào"}
+local DODGE_TEXT = {["né"] = true, ["nÉ"] = true, ["dodge"] = true}
+
+local function findDodgeButton()
+	local pg = lp:FindFirstChildOfClass("PlayerGui")
+	if not pg then return nil end
+	local fallbackBtn, fallbackLbl, lblOnly
+	local n = 0
+	for _, d in ipairs(pg:GetDescendants()) do
+		n = n + 1
+		if n % 400 == 0 then task.wait() end
+		if d:IsA("TextLabel") or d:IsA("TextButton") then
+			local okT, t = pcall(function() return d.Text end)
+			if okT and type(t) == "string" and DODGE_TEXT[string.lower((string.gsub(t, "%s", "")))] then
+				local o = d
+				while o and o ~= pg and not o:IsA("GuiButton") do o = o.Parent end
+				if o and o ~= pg then
+					if o.Visible and o.AbsoluteSize.X > 0 then return o, d end
+					fallbackBtn, fallbackLbl = fallbackBtn or o, fallbackLbl or d
+				else
+					lblOnly = lblOnly or d
+				end
+			end
+		end
+	end
+	return fallbackBtn, fallbackLbl or lblOnly
+end
+
+local function ensureDodgeButton()
+	if Dodge.btn and Dodge.btn:IsDescendantOf(game) then return true end
+	Dodge.btn = nil
+	if not Dodge.scanning and os.clock() >= Dodge.nextScan then
+		Dodge.scanning = true
+		task.spawn(function()
+			local ok, b, lbl = pcall(findDodgeButton)
+			if ok and b then
+				Dodge.btn, Dodge.label = b, lbl
+				Dodge.how = "nút " .. b:GetFullName()
+			elseif ok and lbl then
+				Dodge.how = "thấy chữ Né nhưng không có nút bấm quanh nó: " .. lbl:GetFullName()
+			else
+				Dodge.how = "không thấy chữ 'Né' trong PlayerGui"
+			end
+			Dodge.scanning = false
+			Dodge.nextScan = os.clock() + 5
+		end)
+	end
+	return false
+end
+
+local function pressGuiButton(b)
+	-- 1) bắn tín hiệu đang có người nghe (nếu executor có getconnections và firesignal)
+	if getconnections and firesignal then
+		for _, name in ipairs({"Activated", "MouseButton1Click", "MouseButton1Down"}) do
+			local sig = b[name]
+			local okc, list = pcall(getconnections, sig)
+			if okc and type(list) == "table" and #list > 0 then
+				if pcall(firesignal, sig) then
+					Dodge.method = "tín hiệu " .. name
+					return true
+				end
+			end
+		end
+	end
+	-- 2) giả lập chạm / bấm đúng giữa nút (nút ContextAction của Roblox không có tín hiệu để bắn)
+	if VIM then
+		local p, s = b.AbsolutePosition, b.AbsoluteSize
+		local sg = b:FindFirstAncestorOfClass("ScreenGui")
+		local inset = (sg and not sg.IgnoreGuiInset) and GuiService:GetGuiInset() or Vector2.zero
+		local x, y = p.X + s.X / 2 + inset.X, p.Y + s.Y / 2 + inset.Y
+		if isMobile then
+			local ok = pcall(function()
+				VIM:SendTouchEvent(7, 0, x, y)
+				task.wait(0.03)
+				VIM:SendTouchEvent(7, 2, x, y)
+			end)
+			if ok then
+				Dodge.method = "giả lập chạm"
+				return true
+			end
+		end
+		local ok = pcall(function()
+			VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+			task.wait(0.03)
+			VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+		end)
+		if ok then
+			Dodge.method = "giả lập chuột"
+			return true
+		end
+	end
+	return false
+end
+
+local function pressDodgeKey(name)
+	local okk, kc = pcall(function() return Enum.KeyCode[name] end)
+	if not (VIM and okk and kc) then return false end
+	return pcall(function()
+		VIM:SendKeyEvent(true, kc, false, game)
+		task.wait(0.03)
+		VIM:SendKeyEvent(false, kc, false, game)
+	end)
+end
+
+local function doDodge(force)
+	local now = os.clock()
+	if not force and now - Dodge.last < Config.DodgeCooldown then return false end
+	Dodge.last = now
+	local sent = false
+	if Dodge.btn and Dodge.btn:IsDescendantOf(game) then
+		sent = pressGuiButton(Dodge.btn)
+	else
+		ensureDodgeButton()
+	end
+	if not sent and type(Config.DodgeKey) == "string" then
+		sent = pressDodgeKey(Config.DodgeKey)
+		if sent then Dodge.method = "phím " .. Config.DodgeKey end
+	end
+	if sent then Dodge.count = Dodge.count + 1 else Dodge.fails = Dodge.fails + 1 end
+	return sent
+end
+
+task.spawn(function()
+	while Alive do
+		task.wait(2)
+		if State.AutoDodge then ensureDodgeButton() end
+	end
+end)
+
+-- ===== Gom quái: chỉ động vào quái mà client đang giữ quyền vật lý, tránh "quái ảo" =====
+local targetHl = mk("Highlight", {FillColor = C.accent, OutlineColor = Color3.new(1, 1, 1), FillTransparency = 0.75, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop})
+local function setTargetHighlight(m)
+	targetHl.Adornee = (m and State.Highlight) and m or nil
+	targetHl.Parent = (m and State.Highlight) and m or nil
+end
+if sethiddenproperty then
+	pcall(sethiddenproperty, lp, "SimulationRadius", 1e9)
+	pcall(sethiddenproperty, lp, "MaxSimulationRadius", 1e9)
+end
+-- Mỗi quái có một "ô" cố định quanh điểm tụ (không random lại mỗi lần gom nữa); chỉ kéo con nào đang lệch > 4 studs
+local slotOf, slotN = setmetatable({}, {__mode = "k"}), 0
+local function slotOffset(m)
+	local i = slotOf[m]
+	if not i then
+		slotN = slotN % 12 + 1
+		i = slotN
+		slotOf[m] = i
+	end
+	local ang, rad = i * 2.4, 1.5 + (i % 3) * 1.2
+	return Vector3.new(math.cos(ang) * rad, 0, math.sin(ang) * rad)
+end
+local function bringMobs(target, name, anchor)
+	if not isnetworkowner then return end
+	local tr = rootOf(target)
+	if not tr then return end
+	local pt, n, now = anchor or tr.Position, 0, os.clock()
+	local st = Run.bring
+	st.cand, st.moved, st.notOwned, st.far, st.held = 0, 0, 0, 0, 0
+	local function pull(m, r, offset)
+		if (r.Position - (pt + offset)).Magnitude <= 4 then
+			st.held = st.held + 1
+			return true
+		end
+		local owned = false
+		pcall(function() owned = isnetworkowner(r) end)
+		if not owned then return false end
+		r.AssemblyLinearVelocity = Vector3.zero
+		r.CFrame = CFrame.new(pt + offset)
+		n = n + 1
+		return true
+	end
+	pull(target, tr, Vector3.zero)   -- chính mục tiêu cũng về điểm tụ (nếu mình giữ quyền)
+	-- gần điểm tụ trước: ưu tiên con tới nhanh nhất
+	local list = {}
+	for m in pairs(mobs) do
+		if m ~= target and m.Name == name and alive(m) then
+			st.cand = st.cand + 1
+			local r = rootOf(m)
+			local d = (r.Position - pt).Magnitude
+			if (bringBad[m] or 0) >= now then
+				st.notOwned = st.notOwned + 1
+			elseif d > Config.BringRadius then
+				st.far = st.far + 1
+			else
+				list[#list + 1] = {m = m, r = r, d = d}
+			end
+		end
+	end
+	table.sort(list, function(x, y) return x.d < y.d end)
+	for i = 1, math.min(#list, Config.BringMax) do
+		local e = list[i]
+		if not pull(e.m, e.r, slotOffset(e.m)) then
+			bringBad[e.m] = now + 10   -- server giữ quyền: không động vào
+			st.notOwned = st.notOwned + 1
+		end
+	end
+	st.moved = n
+	Run.brought = n
+end
+
+local function addDamage(d) Run.dmg[#Run.dmg + 1] = {t = os.clock(), d = d} end
+local function currentDps()
+	local now, sum, keep = os.clock(), 0, {}
+	for _, e in ipairs(Run.dmg) do
+		if now - e.t <= 6 then
+			keep[#keep + 1] = e
+			sum = sum + e.d
+		end
+	end
+	Run.dmg = keep
+	return sum / 6
+end
+
+-- ===== Auto farm =====
+local currentType
+local function setStatus(s) Run.status = s end
+
+local function safeWait()
+	local h = hum()
+	if not h or h.MaxHealth <= 0 or h.Health / h.MaxHealth >= Config.SafeLow then return end
+	setStatus("Máu thấp, lên cao chờ hồi")
+	local me = hrp()
+	local hold = me and (me.CFrame + Vector3.new(0, Config.SafeLift, 0))
+	local t0 = os.clock()
+	while Alive and State.Farm and h.Health > 0 and h.Health / h.MaxHealth < Config.SafeHigh and os.clock() - t0 < Config.SafeMax do
+		me = hrp()
+		if me and hold then
+			me.AssemblyLinearVelocity = Vector3.zero
+			me.CFrame = hold
+		end
+		task.wait(0.2)
+	end
+end
+
+local function sendQuest()
+	if not (State.Quest and Learned and R.QuestRequest) then return end
+	task.spawn(function()
+		local ok = pcall(function() return R.QuestRequest:InvokeServer("StartQuest", Learned) end)
+		Run.pendingToast = ok and "Đã gửi lại quest" or "Gửi quest lỗi"
+	end)
+end
+
+-- Đi tới điểm spawn đã biết của loại quái (kể cả khi quái chưa được stream), rồi đợi quái hiện ra
+local function travelToType(name)
+	local k, me = Known[name], hrp()
+	if not k or not me or #k.spots == 0 then return false end
+	local best, bd, now = nil, nil, os.clock()
+	for _, s in ipairs(k.spots) do
+		if s.emptyUntil < now then
+			local d = (s.pos - me.Position).Magnitude
+			if not bd or d < bd then best, bd = s, d end
+		end
+	end
+	if not best then
+		if Config.Mode == "Level" then markUnreachable(name, 60, "mọi điểm spawn đang trống") end
+		return false
+	end
+	if bd > 80 then
+		setStatus("Đi tới khu " .. name)
+		if not reach(best.pos + Vector3.new(0, 6, 0)) then
+			best.emptyUntil = os.clock() + 20
+			if Run.tpFails >= 3 and Config.Mode == "Level" then
+				markUnreachable(name, 90, "không tới được (server kéo lại)")
+				Run.tpFails = 0
+			end
+			return false
+		end
+	end
+	local t0 = os.clock()
+	while Alive and State.Farm and os.clock() - t0 < 4 do
+		if nearestMob(function(m) return m.Name == name end) then return true end
+		task.wait(0.2)
+	end
+	best.emptyUntil = os.clock() + 30
+	return false
+end
+
+-- Chọn mục tiêu ở cụm quái đông nhất (điểm = số quái cùng loại trong PackRadius, trừ khoảng cách); không có cụm thì gần nhất
+local PACK_RADIUS = 45
+local function packMob(filter)
+	local me = hrp()
+	if not me then return end
+	local cands, now = {}, os.clock()
+	for m in pairs(mobs) do
+		if (blacklist[m] or 0) < now and alive(m) and filter(m) then
+			local p = rootOf(m).Position
+			if validPos(p) then cands[#cands + 1] = {m = m, p = p} end
+		end
+	end
+	local best, bs
+	for _, c in ipairs(cands) do
+		local near = 0
+		for _, o in ipairs(cands) do
+			if o ~= c and (o.p - c.p).Magnitude <= PACK_RADIUS then near = near + 1 end
+		end
+		local score = near * 50 - (c.p - me.Position).Magnitude
+		if not bs or score > bs then best, bs = c.m, score end
+	end
+	return best
+end
+
+local function chooseTarget()
+	if Config.Mode == "Around" then
+		local lv = myLevel() + Config.LevelMargin
+		local me = hrp()
+		local m = nearestMob(function(x)
+			local ml = mobLevel(x)
+			return not isBoss(x) and (not ml or ml <= lv) and me and (rootOf(x).Position - me.Position).Magnitude <= Config.AroundRadius
+		end)
+		if m then return m, m.Name end
+		return nil, nil, "Không có quái trong bán kính quanh đây"
+	end
+	local name = pickType()
+	if not name then return nil, nil, "Chưa có dữ liệu quái / chưa chọn quái" end
+	local m = State.Bring and packMob(function(x) return x.Name == name end) or nearestMob(function(x) return x.Name == name end)
+	if m then return m, name end
+	return nil, name, "Không thấy " .. name
+end
+
+-- Gom thông minh: quái nạp quanh đây ít hơn BringMin thì ghé điểm spawn khác của cùng loại để nạp thêm.
+-- GIẢ ĐỊNH CHƯA KIỂM CHỨNG: quái chỉ nạp vào Workspace.Enemies khi mình đứng gần (diag cho thấy chỉ 1-2 con nạp, Unloaded=70).
+local lastSweep = 0
+local function sweepForMobs(name, mob)
+	local k, now = Known[name], os.clock()
+	if not k or #k.spots < 2 or now - lastSweep < Config.SweepGap or isBoss(mob) then return false end
+	local me, tr = hrp(), rootOf(mob)
+	if not me or not tr then return false end
+	if countLoaded(name, tr.Position, Config.BringRadius) >= Config.BringMin then return false end
+	local best, bd
+	for _, s in ipairs(k.spots) do
+		local d = (s.pos - me.Position).Magnitude
+		if d > 60 and d <= Config.SweepMaxDist and s.emptyUntil < now then
+			-- điểm lâu chưa ghé nhất trước, bằng nhau thì lấy điểm gần hơn
+			if not best or (s.sweptAt or 0) < (best.sweptAt or 0) or ((s.sweptAt or 0) == (best.sweptAt or 0) and d < bd) then
+				best, bd = s, d
+			end
+		end
+	end
+	if not best then return false end
+	lastSweep, best.sweptAt = now, now
+	setStatus("Quét điểm spawn " .. name)
+	if not reach(best.pos + Vector3.new(0, 6, 0)) then
+		best.emptyUntil = os.clock() + 20
+		return false
+	end
+	local t0 = os.clock()
+	while Alive and State.Farm and os.clock() - t0 < 2.5 do
+		if countLoaded(name, best.pos, Config.BringRadius) >= 1 then
+			Run.sweeps = Run.sweeps + 1
+			return true
+		end
+		task.wait(0.2)
+	end
+	best.emptyUntil = os.clock() + 30
+	return true
+end
+
+local reachClock = 0   -- lần cuối nới tầm đánh lên lại (giữ qua nhiều quái)
+local function farmStep()
+	local me, h = hrp(), hum()
+	if not (me and h) or h.Health <= 0 then task.wait(1) return end
+	if State.SafeMode then safeWait() end
+	local mob, name, why = chooseTarget()
+	if not mob then
+		if not (name and travelToType(name)) then
+			setStatus(why or "Không có mục tiêu")
+			task.wait(0.5)
+		end
+		return
+	end
+	if name ~= currentType then
+		currentType = name
+		sendQuest()
+	end
+	if State.Bring and State.Sweep and sweepForMobs(name, mob) then return end   -- đã dịch chuyển: chọn lại mục tiêu ở vòng sau
+
+	local er, eh = rootOf(mob), mob:FindFirstChildOfClass("Humanoid")
+	-- đứng cố định trong thế giới, cách quái Run.reach studs (ngang) và FarmHeight studs (cao), mặt hướng về quái
+	local look = er.CFrame.LookVector
+	local standDir = Vector3.new(-look.X, 0, -look.Z)
+	if standDir.Magnitude < 0.1 then
+		standDir = Vector3.new(me.Position.X - er.Position.X, 0, me.Position.Z - er.Position.Z)
+	end
+	standDir = standDir.Magnitude > 0.1 and standDir.Unit or Vector3.new(0, 0, 1)
+	local function place()
+		local base = er.Position
+		return CFrame.lookAt(base + standDir * Run.reach + Vector3.new(0, Config.FarmHeight, 0), base)
+	end
+	local dist = (er.Position - me.Position).Magnitude
+	if dist > Config.FarArea then
+		setStatus("Dịch chuyển tới " .. name)
+		if not reach(er.Position + Vector3.new(0, 6, 0)) then
+			blacklist[mob] = os.clock() + 20
+			if Run.tpFails >= 3 and Config.Mode == "Level" then
+				markUnreachable(name, 90, "không tới được (server kéo lại)")
+				Run.tpFails = 0
+			end
+			return
+		end
+	elseif dist > Run.reach + 6 then
+		if Config.FastHop then
+			me.CFrame = place()   -- nhảy thẳng tới quái kế tiếp, không tween
+		else
+			local tw = TweenService:Create(me, TweenInfo.new(dist / Config.TweenSpeed, Enum.EasingStyle.Linear), {CFrame = place()})
+			tw:Play()
+			local t1 = os.clock()
+			while Alive and State.Farm and tw.PlaybackState == Enum.PlaybackState.Playing and os.clock() - t1 < 15 do task.wait() end
+			tw:Cancel()
+		end
+	end
+
+	setTargetHighlight(mob)
+	local anchor = er.Position   -- điểm tụ: đứng yên, chỉ dời khi mục tiêu bị kéo đi xa > 10 studs
+	local t0 = os.clock()
+	local lastBring, lastHp, lastHit, lastAdj = 0, eh and eh.Health or 0, t0, t0
+	local myHp, lastHurt, resumeAt = h.Health, 0, 0
+	while Alive and State.Farm and alive(mob) and os.clock() - t0 < Config.KillTimeout do
+		me, h = hrp(), hum()
+		if not me or not h or h.Health <= 0 then break end
+		local now = os.clock()
+		local ratio = h.MaxHealth > 0 and h.Health / h.MaxHealth or 1
+		if State.SafeMode and ratio < Config.SafeLow then break end
+		er = rootOf(mob)
+		if not er then break end
+
+		-- máu mình tụt: ghi nhận; máu thấp mà vừa bị đánh thì né (cooldown do Config.DodgeCooldown)
+		if h.Health < myHp - 0.5 then lastHurt = now end
+		myHp = h.Health
+		if State.AutoDodge and ratio < Config.DodgeHp and (now - lastHurt < 0.8 or ratio < Config.DodgeHp * 0.5) then
+			if doDodge() then resumeAt = now + 0.3 end   -- tạm ngừng ghim vị trí để cú né có hiệu lực
+		end
+		if now >= resumeAt then
+			me.AssemblyLinearVelocity = Vector3.zero
+			me.CFrame = place()
+		end
+
+		if State.Bring and now - lastBring > 0.15 then
+			lastBring = now
+			if (er.Position - anchor).Magnitude > 10 then anchor = er.Position end
+			bringMobs(mob, name, anchor)
+		end
+		if eh then
+			if eh.Health < lastHp then
+				addDamage(lastHp - eh.Health)
+				lastHit = now
+				Run.landed = Run.landed + 1
+			end
+			lastHp = eh.Health
+		end
+		-- tự canh tầm đánh: không trúng thì lại gần, trúng đều thì nới dần về mức cấu hình
+		if State.AutoReach then
+			local probe = 1.0 + (M1.comboGap or 0.5)
+			if now - math.max(lastHit, lastAdj) > probe and Run.reach > Config.FarmDistMin then   -- mỗi lần lại gần phải đợi đủ thời gian xem có trúng chưa
+				Run.reach = math.max(Config.FarmDistMin, Run.reach - Config.ReachStep)
+				lastAdj = now
+			elseif now - lastHit < 1 and now - reachClock > 25 and Run.reach < Config.FarmDist then
+				Run.reach = math.min(Config.FarmDist, Run.reach + 0.5)
+				reachClock = now
+			end
+		end
+		-- máu quái không giảm quá StuckTime giây: coi là quái ảo / không đánh tới, bỏ qua
+		if now - lastHit > Config.StuckTime + (State.AutoReach and 3 or 0) then
+			blacklist[mob] = now + 30
+			break
+		end
+		setStatus(string.format("Đánh %s Lv%s", name, tostring(mobLevel(mob) or "?")))
+		attack()
+		local v = er.Position - me.Position
+		if v.Magnitude > 0.1 then
+			for key, on in pairs(State.Skill) do
+				if on and skillReady(key) then task.spawn(playSkill, key, v.Unit) end
+			end
+		end
+		task.wait()
+	end
+	setTargetHighlight(nil)
+	if not alive(mob) then
+		Run.kills = Run.kills + 1
+	elseif State.Farm and os.clock() - t0 >= Config.KillTimeout then
+		blacklist[mob] = os.clock() + 30
+	end
+end
+
+task.spawn(function()
+	while Alive do
+		task.wait()
+		if State.Farm then
+			local ok, err = pcall(farmStep)
+			if not ok then
+				setStatus("Lỗi: " .. tostring(err))
+				task.wait(1)
+			end
+		else
+			task.wait(0.2)
+		end
+	end
+end)
+
+-- ===== Stats =====
+local function getStats()
+	if not R.CommF_ then return nil end
+	local ok, res = pcall(function() return R.CommF_:InvokeServer("RequestStats") end)
+	return (ok and type(res) == "table") and res or nil
+end
+local function statsText(info)
+	local s = info.Stats or {}
+	return string.format("Cấp %s/%s  |  Điểm còn: %s\nMelee %s  Defense %s  Sword %s  Gun %s  Fruit %s", tostring(info.Level), tostring(info.MaxLevel),
+		tostring(info.AvailablePoints), tostring(s.Melee), tostring(s.Defense), tostring(s.Sword), tostring(s.Gun), tostring(s["Blox Fruit"]))
+end
+task.spawn(function()
+	local tick = 0
+	while Alive do
+		task.wait(1.5)
+		tick = tick + 1
+		if State.AutoStat or tick % 4 == 0 then
+			local info = getStats()
+			if info then
+				Run.info, Run.statsText = info, statsText(info)
+				if State.AutoStat and R.AddStat and (info.AvailablePoints or 0) > 0 then
+					local s = Config.StatChoice
+					local cur, max = info.Stats and info.Stats[s], info.MaxStatPoints and info.MaxStatPoints[s]
+					if cur and max and cur < max then
+						for _ = 1, math.min(info.AvailablePoints, 10, max - cur) do
+							R.AddStat:FireServer(s, 1)
+							task.wait(0.15)
+						end
+					end
+				end
+			end
+		end
+	end
+end)
+
+-- ===== Noclip / Speed / Jump / AFK =====
+local charParts = {}
+local function onChar(c)
+	charParts = {}
+	for _, d in ipairs(c:GetDescendants()) do
+		if d:IsA("BasePart") then charParts[#charParts + 1] = d end
+	end
+	bind(c.DescendantAdded, function(d)
+		if d:IsA("BasePart") then charParts[#charParts + 1] = d end
+	end)
+end
+if lp.Character then onChar(lp.Character) end
+bind(lp.CharacterAdded, onChar)
+bind(RunService.Stepped, function()
+	if State.Noclip or State.Farm or State.TpNoclip then
+		for i = #charParts, 1, -1 do
+			local p = charParts[i]
+			if p.Parent then
+				if p.CanCollide then p.CanCollide = false end
+			else
+				table.remove(charParts, i)
+			end
+		end
+	end
+end)
+local fpsAvg = 60
+bind(RunService.Heartbeat, function(dt)
+	if dt > 0 then fpsAvg = fpsAvg * 0.95 + (1 / dt) * 0.05 end
+	if State.Speed then
+		local h = hum()
+		if h and h.WalkSpeed ~= Config.WalkSpeed then h.WalkSpeed = Config.WalkSpeed end
+	end
+end)
+bind(UIS.JumpRequest, function()
+	if State.InfJump then
+		local h = hum()
+		if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+	end
+end)
+bind(lp.Idled, function()
+	VirtualUser:CaptureController()
+	VirtualUser:ClickButton2(Vector2.new())
+end)
+
+-- ===== ESP =====
+local esp = {}
+local function espClear(m)
+	local e = esp[m]
+	if e then
+		pcall(function() e.gui:Destroy() end)
+		esp[m] = nil
+	end
+end
+task.spawn(function()
+	while Alive do
+		task.wait(0.5)
+		local me = State.ESP and hrp()
+		if me then
+			local list = {}
+			for m in pairs(mobs) do
+				local r = rootOf(m)
+				if r and alive(m) then
+					local d = (r.Position - me.Position).Magnitude
+					if d <= Config.EspRange then list[#list + 1] = {m = m, d = d, r = r} end
+				end
+			end
+			table.sort(list, function(a, b) return a.d < b.d end)
+			local keep = {}
+			for i = 1, math.min(#list, Config.EspMax) do
+				local it = list[i]
+				keep[it.m] = true
+				local e = esp[it.m]
+				if not e then
+					local bb = mk("BillboardGui", {Size = UDim2.fromOffset(150, 28), AlwaysOnTop = true, StudsOffset = Vector3.new(0, 3.5, 0), Adornee = it.r}, it.m)
+					e = {gui = bb, label = mk("TextLabel", {BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.5, Font = Enum.Font.GothamMedium, TextSize = 12}, bb)}
+					esp[it.m] = e
+				end
+				local h = it.m:FindFirstChildOfClass("Humanoid")
+				e.label.Text = string.format("%s Lv%s | %d HP | %dm", it.m.Name, tostring(mobLevel(it.m) or "?"), h and math.floor(h.Health) or 0, math.floor(it.d))
+			end
+			for m in pairs(esp) do
+				if not keep[m] then espClear(m) end
+			end
+		elseif not State.ESP then
+			for m in pairs(esp) do espClear(m) end
+		end
+	end
+end)
+
+-- ===== Hiệu năng =====
+local fxClasses = {ParticleEmitter = true, Trail = true, Beam = true, Smoke = true, Fire = true, Sparkles = true}
+local disabledFx, gfxOrig, gfxToken = {}, nil, 0
+local function setLowGfx(on)
+	gfxToken = gfxToken + 1
+	local my = gfxToken
+	if not gfxOrig then
+		gfxOrig = {shadows = Lighting.GlobalShadows}
+		pcall(function() gfxOrig.deco = workspace.Terrain.Decoration end)
+		pcall(function() gfxOrig.quality = settings().Rendering.QualityLevel end)
+	end
+	pcall(function() Lighting.GlobalShadows = (not on) and gfxOrig.shadows end)
+	pcall(function() if gfxOrig.deco ~= nil then workspace.Terrain.Decoration = (not on) and gfxOrig.deco end end)
+	pcall(function()
+		if on then settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+		elseif gfxOrig.quality then settings().Rendering.QualityLevel = gfxOrig.quality end
+	end)
+	for _, e in ipairs(Lighting:GetChildren()) do
+		if e:IsA("PostEffect") then
+			pcall(function()
+				if on and e.Enabled then
+					e.Enabled = false
+					disabledFx[e] = true
+				end
+			end)
+		end
+	end
+	if not on then
+		for d in pairs(disabledFx) do
+			pcall(function() d.Enabled = true end)
+			disabledFx[d] = nil
+		end
+		return
+	end
+	task.spawn(function()
+		while Alive and my == gfxToken do
+			for i, d in ipairs(workspace:GetDescendants()) do
+				if my ~= gfxToken or not Alive then return end
+				if fxClasses[d.ClassName] then
+					pcall(function()
+						if d.Enabled then
+							d.Enabled = false
+							disabledFx[d] = true
+						end
+					end)
+				end
+				if i % 400 == 0 then task.wait() end
+			end
+			for _ = 1, 30 do
+				if my ~= gfxToken or not Alive then return end
+				task.wait(0.5)
+			end
+		end
+	end)
+end
+local function sweepSpam()
+	for _, c in ipairs(workspace:GetChildren()) do
+		if c.Name == "SlashHit" or c.Name == "DamageCounterHolder" then pcall(function() c:Destroy() end) end
+	end
+end
+bind(workspace.ChildAdded, function(c)
+	if State.HideFx and (c.Name == "SlashHit" or c.Name == "DamageCounterHolder") then
+		task.defer(function() pcall(function() c:Destroy() end) end)
+	end
+end)
+local function applyRender(on) pcall(function() RunService:Set3dRenderingEnabled(not on) end) end
+local function applyFpsCap(v) if setfpscap then pcall(setfpscap, (v and v > 0) and v or 60) end end
+
+-- ===== Người chơi =====
+local function spectate(pl)
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	local h = pl and pl.Character and pl.Character:FindFirstChildOfClass("Humanoid") or (not pl and hum())
+	if h then
+		cam.CameraSubject = h
+		if pl then toast("Đang xem " .. pl.DisplayName) end
+	else
+		toast("Chưa tải nhân vật người này")
+	end
+end
+local function tpToPlayer(pl)
+	local r = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+	if not r then toast("Chưa tải nhân vật người này (có thể quá xa)") return end
+	toast(reach(r.Position + Vector3.new(3, 3, 3)) and ("Đã tới " .. pl.DisplayName) or "Dịch chuyển thất bại")
+end
+
+-- Tóm tắt thư mục Unloaded theo tên[loại]xSố lượng, để biết quái có bị game cất vào đó khi ở xa hay không
+local function unloadedSummary()
+	local unl = workspace:FindFirstChild("Unloaded")
+	if not unl then return "không có thư mục Unloaded" end
+	local kids = unl:GetChildren()
+	local cnt, order = {}, {}
+	for _, c in ipairs(kids) do
+		local key = c.Name .. "[" .. c.ClassName .. "]"
+		if not cnt[key] then
+			cnt[key] = 0
+			order[#order + 1] = key
+		end
+		cnt[key] = cnt[key] + 1
+	end
+	table.sort(order, function(a, b) return cnt[a] > cnt[b] end)
+	local parts = {}
+	for i = 1, math.min(#order, 6) do parts[i] = order[i] .. "x" .. cnt[order[i]] end
+	return string.format("%d mục: %s", #kids, #parts > 0 and table.concat(parts, ", ") or "rỗng")
+end
+
+local function hitRate()
+	if Run.fired < 1 then return 0 end
+	return math.min(100, math.floor(Run.landed / Run.fired * 100 + 0.5))
+end
+
+local function diagText()
+	local name = pickType()
+	local k = name and Known[name]
+	local loaded, aliveN = 0, 0
+	for m in pairs(mobs) do
+		if name and m.Name == name then
+			loaded = loaded + 1
+			if alive(m) then aliveN = aliveN + 1 end
+		end
+	end
+	local un = {}
+	for n, t in pairs(Unreach) do
+		if t > os.clock() then un[#un + 1] = n end
+	end
+	local unl = workspace:FindFirstChild("Unloaded")
+	local b = Run.bring
+	return table.concat({
+		string.format("Cấp %d | chế độ %s | chọn: %s (Lv %s)", myLevel(), Config.Mode, tostring(name), tostring(k and k.level)),
+		string.format("Quái loại này: %d đang tải, %d còn sống, %d điểm spawn nhớ", loaded, aliveN, k and #k.spots or 0),
+		"Đang bỏ qua: " .. (#un > 0 and table.concat(un, ", ") or "không"),
+		string.format("TP thất bại liên tiếp: %d | lần cuối: %s", Run.tpFails, Run.lastFail),
+		string.format("Zone=%s Lock=%s CanSet=%s Sea=%s", tostring(lp:GetAttribute("CurrentZone")), tostring(lp:GetAttribute("ZoneLocked")), tostring(lp:GetAttribute("CanSetZone")), tostring(lp:GetAttribute("SeaLoading"))),
+		string.format("Streaming=%s | Unloaded=%s | isnetworkowner=%s", tostring(workspace.StreamingEnabled), tostring(unl and #unl:GetChildren() or "không có"), tostring(isnetworkowner ~= nil)),
+		"Unloaded gồm: " .. unloadedSummary(),
+		string.format("Config đòn: %s | gap1=%s | nhịp x%.2f", M1.seen and "đã đọc" or "chưa đọc, dùng 0.5s", tostring(M1.gaps and M1.gaps[1]), Config.SpeedMul),
+		string.format("Tầm đánh: đang %.1f / cấu hình %.1f studs | cao %.1f | trúng thật %d%% (%d/%d)", Run.reach, Config.FarmDist, Config.FarmHeight, hitRate(), Run.landed, Run.fired),
+		string.format("Gom lần cuối: ứng viên %d, vừa kéo %d, đã tụ sẵn %d, không có quyền %d, quá bán kính %d | quét spawn %d lần", b.cand, b.moved, b.held, b.notOwned, b.far, Run.sweeps),
+		string.format("Né: %s | cách bấm gần nhất: %s | đã bấm %d, lỗi %d", Dodge.how, Dodge.method, Dodge.count, Dodge.fails),
+	}, "\n")
+end
+
