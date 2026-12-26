@@ -66,7 +66,7 @@ local Config = {
 local State = {
 	Farm = false, Quest = false, SafeMode = true, Noclip = false, ESP = false, Speed = false, InfJump = false,
 	AutoStat = false, Bring = false, Highlight = true, HideFx = false, LowGfx = false, NoRender = false, TpNoclip = false,
-	AutoDodge = true, AutoReach = true, Sweep = true,
+	AutoDodge = true, AutoReach = true, Sweep = true, Snow = true, WalkOnWater = true,
 	Skill = {Z = false, X = false, C = false, V = false},
 }
 local Run = {kills = 0, status = "Tắt", statsText = "Chưa đọc", info = nil, tpFails = 0, lastFail = "chưa có",
@@ -79,7 +79,7 @@ local SAVE_CFG = {"TweenSpeed", "SpeedMul", "FarArea", "LevelMargin", "AroundRad
 	"SafeLow", "SafeHigh", "EspRange", "FpsCap", "Mode", "TargetName", "BossName", "TeleportMode", "StatChoice",
 	"FarmDist", "FarmHeight", "BringMin", "DodgeHp", "DodgeCooldown", "UIScale", "DodgeKey"}
 local SAVE_ST = {"Quest", "SafeMode", "Noclip", "ESP", "Speed", "InfJump", "AutoStat", "Bring", "Highlight", "HideFx",
-	"AutoDodge", "AutoReach", "Sweep"}
+	"AutoDodge", "AutoReach", "Sweep", "Snow", "WalkOnWater"}
 local function saveSettings()
 	if not writefile then return false end
 	local d = {cfg = {}, st = {}, skill = {}}
@@ -126,12 +126,12 @@ local function hum() local c = char(); return c and c:FindFirstChildOfClass("Hum
 local function heldTool() local c = char(); return c and c:FindFirstChildOfClass("Tool") end
 local function myLevel() local v = lp:FindFirstChild("Level"); return (v and tonumber(v.Value)) or 1 end
 
-local C = {
-	bg = Color3.fromRGB(11, 17, 30), side = Color3.fromRGB(14, 22, 38), card = Color3.fromRGB(20, 30, 50),
-	card2 = Color3.fromRGB(26, 39, 64), hover = Color3.fromRGB(33, 49, 80), accent = Color3.fromRGB(140, 205, 245),
-	red = Color3.fromRGB(212, 74, 86), good = Color3.fromRGB(98, 208, 150), text = Color3.fromRGB(230, 238, 250),
-	sub = Color3.fromRGB(132, 152, 184), off = Color3.fromRGB(50, 66, 96), dark = Color3.fromRGB(9, 14, 26),
-	line = Color3.fromRGB(70, 94, 140),
+local C = {   -- bảng màu Mid-Slate Winter
+	bg = Color3.fromRGB(37, 47, 61), side = Color3.fromRGB(32, 41, 54), card = Color3.fromRGB(45, 57, 74),
+	card2 = Color3.fromRGB(53, 67, 87), hover = Color3.fromRGB(53, 67, 87), accent = Color3.fromRGB(120, 178, 218),
+	red = Color3.fromRGB(218, 100, 112), good = Color3.fromRGB(71, 176, 130), text = Color3.fromRGB(229, 235, 242),
+	sub = Color3.fromRGB(154, 168, 186), off = Color3.fromRGB(59, 73, 94), dark = Color3.fromRGB(32, 41, 54),
+	line = Color3.new(1, 1, 1),
 }
 local function mk(class, props, parent)
 	local o = Instance.new(class)
