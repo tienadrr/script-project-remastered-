@@ -67,12 +67,12 @@ local W, H
 local function fitSize()
 	local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(800, 450)
 	local s = math.clamp(Config.UIScale, 0.6, 1.2)
-	local width = math.max(220, math.floor(math.min(470, (vp.X - 24) / s)))
-	local height = math.max(200, math.floor(math.min(312, (vp.Y - 96) / s)))
+	local width = math.min(470, math.max(180, math.floor((vp.X - 16) / s)))
+	local height = math.min(312, math.max(160, math.floor((vp.Y - 92) / s)))
 	return width, height
 end
 W, H = fitSize()
-local RAIL = 92
+local RAIL = math.clamp(math.floor(W * 0.205), 72, 92)
 local winOpen = true
 
 local win = mk("Frame", {BackgroundColor3 = C.bg, Size = UDim2.fromOffset(W, H), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 70), ClipsDescendants = true, BorderSizePixel = 0, ZIndex = 30}, gui)
@@ -257,7 +257,7 @@ local function selectTab(name)
 	if name == "Tele" and rebuildTeleport then rebuildTeleport() end
 end
 local function newPage(name)
-	local sf = mk("ScrollingFrame", {BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3, ScrollBarImageColor3 = WHITE, ScrollBarImageTransparency = 0.84, Visible = false, ZIndex = 32}, content)
+	local sf = mk("ScrollingFrame", {BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.WhenScrollable, Active = true, ClipsDescendants = true, ScrollBarThickness = 3, ScrollBarImageColor3 = WHITE, ScrollBarImageTransparency = 0.84, Visible = false, ZIndex = 32}, content)
 	mk("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, sf)
 	mk("UIPadding", {PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 30), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 14)}, sf)
 	local p = {frame = sf, order = 0}
@@ -573,6 +573,7 @@ end
 -- Interactive rolling ball
 local activeBall = nil
 local isRolling = false
+local activeInput, activeInputType = nil, nil
 local dragTX, dragTY, prevDX, prevDY, dragVx, dragVy = 0, 0, 0, 0, 0, 0
 
 local function toLocalWin(pos)
@@ -593,11 +594,12 @@ local snowHit = mk("TextButton", {
 }, snowLayer)
 
 bind(snowHit.InputBegan, function(input)
-	if not State.Snow then return end
-	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	if not State.Snow or activeInput then return end
+	local inputType = input.UserInputType
+	if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then return end
 	local x, y = toLocalWin(input.Position)
 
-	-- Tap existing snowman to burst into snow particles
+	-- Nhấn người tuyết để làm tan thành hạt tuyết.
 	for i, sm in ipairs(snowmen) do
 		if math.abs(sm.x - x) < 20 and y >= H - 58 then
 			spawnSpray(sm.x, H - 26, 0, 16, 1.3)
@@ -607,11 +609,12 @@ bind(snowHit.InputBegan, function(input)
 		end
 	end
 
-	-- Scoop from bank & start rolling
+	-- Một quả cầu duy nhất được điều khiển tại mỗi thời điểm.
+	if activeBall then return end
 	local m = scoopPath(x - 12, x + 12, 14)
 	if m > 0.35 then
 		local r = math.min(15, 5.2 + math.sqrt(m) * 0.72)
-		local ui = makeBallUI(r, 55)
+		local ballUi = makeBallUI(r, 55)
 		local dimple = mk("Frame", {
 			Position = UDim2.new(0.62, 0, 0.35, 0),
 			Size = UDim2.fromOffset(math.max(2, r * 0.25), math.max(2, r * 0.25)),
@@ -619,14 +622,15 @@ bind(snowHit.InputBegan, function(input)
 			BackgroundTransparency = 0.65,
 			BorderSizePixel = 0,
 			ZIndex = 56,
-		}, ui)
+		}, ballUi)
 		round(dimple, 4)
 
 		activeBall = {
-			ui = ui, x = x, y = H - heightAt(x) - r,
+			ui = ballUi, x = x, y = H - heightAt(x) - r,
 			vx = 0, vy = 0, angle = 0, angVel = 0,
 			mass = m, r = r, squash = 1, squashV = 0, grounded = true,
 		}
+		activeInput, activeInputType = input, inputType
 		isRolling = true
 		dragTX, dragTY, prevDX, prevDY, dragVx, dragVy = x, y, x, y, 0, 0
 		spawnSpray(x, H - heightAt(x) - 2, 0, 5, 0.7)
@@ -634,7 +638,9 @@ bind(snowHit.InputBegan, function(input)
 end)
 
 bind(UIS.InputChanged, function(input)
-	if not isRolling or not activeBall then return end
+	if not isRolling or not activeBall or not activeInput then return end
+	if activeInputType == Enum.UserInputType.Touch and input ~= activeInput then return end
+	if activeInputType == Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
 	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
 		local x, y = toLocalWin(input.Position)
 		dragTX = math.clamp(x, activeBall.r + 2, RAIL - activeBall.r - 2)
@@ -643,14 +649,20 @@ bind(UIS.InputChanged, function(input)
 end)
 
 bind(UIS.InputEnded, function(input)
-	if not isRolling then return end
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		isRolling = false
-		if activeBall then
-			activeBall.vx = math.clamp(dragVx * 0.85, -480, 480)
-			activeBall.vy = math.clamp(dragVy * 0.7, -380, 320)
-		end
-	end
+	if not isRolling or not activeBall or not activeInput then return end
+	local matches = (activeInputType == Enum.UserInputType.Touch and input == activeInput)
+		or (activeInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)
+	if not matches then return end
+	isRolling = false
+	activeInput, activeInputType = nil, nil
+	activeBall.vx = math.clamp(dragVx * 0.85, -480, 480)
+	activeBall.vy = math.clamp(dragVy * 0.7, -380, 320)
+end)
+
+bind(UIS.WindowFocusReleased, function()
+	isRolling = false
+	activeInput, activeInputType = nil, nil
+	if activeBall then activeBall.vx, activeBall.vy = 0, 0 end
 end)
 
 -- Physics Heartbeat (paused when collapsed or snow OFF = zero idle lag)
@@ -725,6 +737,7 @@ bind(RunService.RenderStepped, function(rawDt)
 				if b.r >= 7.2 then addToSnowman(b.x, b.vx) else deposit(b.x, b.mass * 0.8) end
 				b.ui:Destroy()
 				activeBall = nil
+				activeInput, activeInputType = nil, nil
 			end
 		end
 
