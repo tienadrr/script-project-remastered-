@@ -1,6 +1,6 @@
--- Frost Farm loader: core + ext + ext2 + UI + uiext. Mỗi mảnh mở rộng được biên dịch riêng trước; mảnh lỗi cú pháp bị bỏ và in rõ tên file + dòng lỗi.
+-- Frost Farm loader: core + ext + ext2 + ext3 + UI + uiext. Mỗi mảnh mở rộng được biên dịch riêng trước; mảnh lỗi cú pháp bị bỏ và in rõ tên file + dòng lỗi; lỗi lúc chạy của từng mảnh cũng được in ra.
 local BASE = "https://raw.githubusercontent.com/tienadrr/script-project-remastered-/main/"
-local BUILD = "20261227-aurora-2"
+local BUILD = "20261227-aurora-3"
 
 local function get(file)
 	local ok, body = pcall(game.HttpGet, game, BASE .. file .. "?v=" .. BUILD)
@@ -26,19 +26,23 @@ local function piece(file)
 	end
 	return src
 end
-local ext, ext2 = piece("frostfarm_ext.lua"), piece("frostfarm_ext2.lua")
+local ext, ext2, ext3 = piece("frostfarm_ext.lua"), piece("frostfarm_ext2.lua"), piece("frostfarm_ext3.lua")
 local uiext = piece("frostfarm_uiext.lua")
 
 local nl = string.char(10)
-local function wrap(src) return "pcall(function()" .. nl .. src .. nl .. "end)" end
--- UI chạy trong hàm con để không cộng local vào chunk core; các mảnh mở rộng bọc pcall nên lỗi lúc chạy không phá bản gốc.
+-- Mảnh mở rộng chạy trong pcall; lỗi lúc chạy in ra với tên mảnh. Dấu ; ngay đầu để không dính với câu lệnh trước.
+local function wrap(label, src)
+	return ";(function() local ok, e = pcall(function()" .. nl .. src .. nl .. "end) if not ok then warn(\"[Cày Tuyết] " .. label .. " lỗi chạy: \" .. tostring(e)) end end)()"
+end
+-- UI chạy trong hàm con để không cộng local vào chunk core.
 local function compose(withExt)
 	local parts = {core}
-	if withExt and ext then parts[#parts + 1] = wrap(ext) end
-	if withExt and ext2 then parts[#parts + 1] = wrap(ext2) end
+	if withExt and ext then parts[#parts + 1] = wrap("ext", ext) end
+	if withExt and ext2 then parts[#parts + 1] = wrap("ext2", ext2) end
+	if withExt and ext3 then parts[#parts + 1] = wrap("ext3", ext3) end
 	parts[#parts + 1] = "local function __FrostFarmBuildUI()"
 	parts[#parts + 1] = ui
-	if withExt and uiext then parts[#parts + 1] = wrap(uiext) end
+	if withExt and uiext then parts[#parts + 1] = wrap("uiext", uiext) end
 	parts[#parts + 1] = "end"
 	parts[#parts + 1] = "return __FrostFarmBuildUI()"
 	return table.concat(parts, nl)

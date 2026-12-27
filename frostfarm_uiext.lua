@@ -1,5 +1,5 @@
--- Frost Farm UI EXT v2 (Aurora): dựng lại các tab gọn gàng, Việt hoá, avatar, bảng màu sáng.
--- Chạy trong phạm vi hàm UI. CHƯA CHẠY THỬ trong game. Mỗi tab dựng trong pcall riêng: lỗi ở tab nào in cảnh báo tab đó.
+-- Frost Farm UI EXT v3 (Aurora): thẻ thống kê, tab gọn gàng, Việt hoá, avatar, kỹ năng, cộng điểm, xuất dữ liệu game.
+-- Chạy trong phạm vi hàm UI. CHƯA CHẠY THỬ trong game. Mỗi tab dựng trong pcall riêng: lỗi tab nào in cảnh báo tab đó.
 local function safe(label, fn)
 	local ok, err = pcall(fn)
 	if not ok then warn("[Cày Tuyết] lỗi dựng " .. label .. ": " .. tostring(err)) end
@@ -17,20 +17,40 @@ local function fmtNum(n)
 	if string.sub(out, 1, 1) == "," then out = string.sub(out, 2) end
 	return out
 end
+local function fmtTime(sec)
+	sec = math.floor(sec)
+	return string.format("%d:%02d:%02d", math.floor(sec / 3600), math.floor(sec % 3600 / 60), sec % 60)
+end
+-- Hàng thẻ số liệu: mỗi ô gồm số lớn + chú thích nhỏ; trả về danh sách nhãn số để cập nhật
+local function statRow(p, caps)
+	local n = #caps
+	local row = mk("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 58), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
+	mk("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, row)
+	local vals = {}
+	for i, cap in ipairs(caps) do
+		local cell = round(mk("Frame", {BackgroundColor3 = C.card, Size = UDim2.new(1 / n, -(6 * (n - 1) / n), 1, 0), BorderSizePixel = 0, LayoutOrder = i, ZIndex = 33}, row), 12)
+		stroke(cell, 0.8, 1, C.accent)
+		vals[i] = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 8), Size = UDim2.new(1, 0, 0, 24), Font = FONT_BOLD, TextSize = 19, TextColor3 = C.accent, Text = "0", ZIndex = 34}, cell)
+		mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, 0, 0, 16), Font = FONT_MED, TextSize = 11, TextColor3 = C.sub, Text = cap, ZIndex = 34}, cell)
+	end
+	return vals
+end
 
-local farmBox, espBox, shopBox
+local farmBox, espBox, shopBox, dataBox, statsBox, rowA, rowB
 
 -- ===== Tab Cày Quái =====
 safe("tab Cày Quái", function()
 	if Config.Mode == "Around" then Config.Mode = "Level" end
 	wipe(pFarm)
-	farmBox = infoBox(pFarm, 96)
+	rowA = statRow(pFarm, {"Cấp", "Đã hạ", "Hạ mỗi giờ"})
+	rowB = statRow(pFarm, {"Nhiệm vụ xong", "Thời gian cày", "Đòn trúng"})
+	farmBox = infoBox(pFarm, 70)
 	section(pFarm, "TỰ ĐỘNG CÀY")
 	toggle(pFarm, "Tự động cày quái", function() return State.Farm end, function(v)
 		State.Farm = v
 		if v then currentType = nil else setStatus("Tắt") end
 	end, "Tự chọn quái theo cấp, đủ cấp thì tự qua đảo")
-	toggle(pFarm, "Tự nhận nhiệm vụ", function() return State.Quest end, function(v) State.Quest = v end, "Bay tới NPC, nhận xong mới đi đánh")
+	toggle(pFarm, "Tự nhận nhiệm vụ", function() return State.Quest end, function(v) State.Quest = v end, "Bay tới NPC, nhận xong mới đi đánh; tự học NPC khi bạn nhận tay")
 	local targetMap = {}
 	local AUTO_LABEL = "Tự động theo cấp"
 	dropdown(pFarm, "Mục tiêu", function()
@@ -72,7 +92,7 @@ safe("tab Cày Quái", function()
 	toggle(pFarm, "Gom quái thành cụm", function() return State.Bring end, function(v)
 		State.Bring = v
 		if v and not isnetworkowner then toast("Executor không có isnetworkowner: chỉ đứng lệch về tâm cụm, không kéo được quái") end
-	end, "Kéo quái về một chỗ để đánh cả cụm cùng lúc")
+	end, "Kéo quái về một chỗ mỗi 0,12 giây để đánh cả cụm")
 	section(pFarm, "DI CHUYỂN")
 	slider(pFarm, "Tốc độ bay", 100, 1000, 50, function() return Config.FlySpeed end, function(v)
 		Config.FlySpeed = v
@@ -80,11 +100,43 @@ safe("tab Cày Quái", function()
 	end, "%d studs/giây")
 	slider(pFarm, "Độ cao đứng trên quái", 6, 16, 0.5, function() return Config.FarmHeight end, function(v) Config.FarmHeight = v end, "%.1f studs")
 	section(pFarm, "CHIẾN ĐẤU")
-	toggle(pFarm, "Đòn siêu nhanh", function() return State.Turbo end, function(v)
+	toggle(pFarm, "Ép nhịp đòn cố định", function() return State.FixedRate end, function(v)
+		State.FixedRate = v
+		Run.pace = 1
+	end, "Bỏ qua thời gian hồi game báo, đánh đúng nhịp bên dưới")
+	slider(pFarm, "Nhịp đòn", 0.05, 0.5, 0.01, function() return Config.HitGap end, function(v) Config.HitGap = v end, "%.2f giây")
+	toggle(pFarm, "Tự giãn nhịp khi trượt nhiều", function() return State.PaceAdapt end, function(v)
+		State.PaceAdapt = v
+		Run.pace = 1
+	end, "Trúng thấp thì chậm lại, tắt để giữ nhịp cố định")
+	toggle(pFarm, "Đòn siêu nhanh thích ứng", function() return State.Turbo end, function(v)
 		State.Turbo = v
 		Run.pace = 1
-	end, "Thử nhanh hơn thời gian hồi, tự lùi khi trượt")
+	end, "Chỉ dùng khi tắt 'Ép nhịp đòn cố định' và bật tự giãn nhịp")
 	toggle(pFarm, "Giảm tiếng đánh", function() return State.QuietCombat end, function(v) State.QuietCombat = v end, "Tắt âm thanh đòn đánh, va chạm và tiếng quái")
+	section(pFarm, "KỸ NĂNG")
+	for _, key in ipairs({"Z", "X", "C", "V"}) do
+		toggle(pFarm, "Dùng kỹ năng " .. key, function() return State.Skill[key] end, function(v) State.Skill[key] = v end,
+			key == "Z" and "Có sẵn chuỗi lệnh" or "Dùng tay 1 lần để script học, rồi mới tự dùng")
+	end
+	section(pFarm, "CỘNG ĐIỂM")
+	statsBox = infoBox(pFarm, 48)
+	toggle(pFarm, "Tự cộng điểm chỉ số", function() return State.AutoStat end, function(v) State.AutoStat = v end, "Cộng dần vào chỉ số bạn chọn bên dưới")
+	local STAT_VN = {{"Cận chiến", "Melee"}, {"Phòng thủ", "Defense"}, {"Kiếm", "Sword"}, {"Súng", "Gun"}, {"Trái", "Blox Fruit"}}
+	dropdown(pFarm, "Cộng vào", function()
+		local arr = {}
+		for _, s in ipairs(STAT_VN) do arr[#arr + 1] = {label = s[1], value = s[1]} end
+		return arr
+	end, function()
+		for _, s in ipairs(STAT_VN) do
+			if s[2] == Config.StatChoice then return s[1] end
+		end
+		return STAT_VN[1][1]
+	end, function(v)
+		for _, s in ipairs(STAT_VN) do
+			if s[1] == v then Config.StatChoice = s[2] end
+		end
+	end)
 end)
 
 -- ===== Tab Định Vị (ESP) =====
@@ -102,9 +154,11 @@ safe("tab Định Vị", function()
 	toggle(pFruit, "Hiện phần trăm máu", function() return State.EspHp end, function(v) State.EspHp = v end)
 	toggle(pFruit, "Viền sáng mục tiêu gần", function() return State.EspGlow end, function(v) State.EspGlow = v end, "Tối đa 20 mục tiêu gần nhất")
 	slider(pFruit, "Tầm nhìn", 100, 3000, 50, function() return Config.EspRange end, function(v) Config.EspRange = v end, "%d studs")
+	section(pFruit, "TRÁI CÂY")
+	toggle(pFruit, "Tự nhặt trái cây (thử nghiệm)", function() return State.AutoFruit end, function(v) State.AutoFruit = v end, "Dịch tới trái gần nhất rồi bấm nhặt; chưa kiểm chứng cách game cho nhặt")
 end)
 
--- ===== Tab Di Chuyển (gọn: chọn nhóm rồi chỉ hiện danh sách nhóm đó) =====
+-- ===== Tab Di Chuyển =====
 safe("tab Di Chuyển", function()
 	wipe(pTp)
 	local teleCat = "Vùng quái"
@@ -244,7 +298,7 @@ safe("tab Cửa Hàng", function()
 	rebuildShop()
 end)
 
--- ===== Tab Cài Đặt (đã bỏ Lưu/Nạp cấu hình và Vào lại server) =====
+-- ===== Tab Cài Đặt =====
 safe("tab Cài Đặt", function()
 	wipe(pMisc)
 	section(pMisc, "HIỆU NĂNG")
@@ -272,6 +326,22 @@ safe("tab Cài Đặt", function()
 	toggle(pMisc, "Tuyết rơi trên menu", function() return State.Snow end, function(v) State.Snow = v end)
 	section(pMisc, "BẢO VỆ")
 	toggle(pMisc, "Chặn lệnh Kick từ client", function() return State.AntiKick end, function(v) State.AntiKick = v end, "Server kick thì không chặn được")
+	section(pMisc, "DỮ LIỆU GAME")
+	dataBox = infoBox(pMisc, 40)
+	button(pMisc, "Xuất dữ liệu game (module, remote, NPC)", function()
+		if not Run.export then toast("Thiếu phần mở rộng xuất dữ liệu") return end
+		task.spawn(function()
+			Run.export.data()
+			toast(Run.export.last)
+		end)
+	end)
+	button(pMisc, "Xuất mã nguồn game (cần decompile)", function()
+		if not Run.export then toast("Thiếu phần mở rộng xuất dữ liệu") return end
+		task.spawn(function()
+			Run.export.code()
+			toast(Run.export.last)
+		end)
+	end)
 	section(pMisc, "CÔNG CỤ")
 	button(pMisc, "Chẩn đoán và sao chép", function()
 		Run.diag = diagText()
@@ -345,24 +415,44 @@ task.spawn(function()
 		task.wait(0.3)
 		pcall(function()
 			if not win.Visible then return end
+			if rowA then
+				local perHour = (Run.farmSecs or 0) > 0 and math.floor(Run.kills / Run.farmSecs * 3600) or 0
+				rowA[1].Text = tostring(myLevel())
+				rowA[2].Text = tostring(Run.kills)
+				rowA[3].Text = tostring(perHour)
+				rowB[1].Text = tostring(Run.questDone or 0)
+				rowB[2].Text = fmtTime(Run.farmSecs or 0)
+				rowB[3].Text = string.format("%d%%", hitRate())
+			end
 			if farmBox and farmBox.Parent then
 				local b = Run.bring
 				local f = Run.fly
 				local status = (string.gsub(Run.status, "Lv", "Cấp"))
-				farmBox.Text = string.format("%s\nNhiệm vụ: %s\nCấp %d  |  Đã hạ %d  |  Sát thương/giây %d  |  Khung hình/giây %d\nBay %d studs/giây  |  Trúng %d%%  |  Nhịp đòn %.2fs\nGom quái: %d/%d con  |  không có quyền: %d",
-					status, Q.last, myLevel(), Run.kills, math.floor(currentDps()), math.floor(fpsAvg),
-					math.floor(math.clamp(Config.FlySpeed * (f and f.scale or 1), 120, 1000)), hitRate(), Run.attackGap or Config.AttackInterval,
+				farmBox.Text = string.format("%s\nNhiệm vụ: %s\nBay %d studs/giây  |  Nhịp đòn %.2fs  |  DPS %d\nGom quái: %d/%d con  |  không có quyền: %d",
+					status, Q.last,
+					math.floor(math.clamp(Config.FlySpeed * (f and f.scale or 1), 120, 1000)), Run.attackGap or Config.HitGap, math.floor(currentDps()),
 					b.moved + b.held, b.cand, b.notOwned)
+			end
+			if statsBox and statsBox.Parent then
+				local info = Run.info
+				local s = info and info.Stats
+				if s then
+					statsBox.Text = string.format("Điểm còn: %s\nCận chiến %s  |  Phòng thủ %s  |  Kiếm %s  |  Súng %s  |  Trái %s",
+						tostring(info.AvailablePoints), tostring(s.Melee), tostring(s.Defense), tostring(s.Sword), tostring(s.Gun), tostring(s["Blox Fruit"]))
+				else
+					statsBox.Text = "Chưa đọc được chỉ số từ server"
+				end
 			end
 			if espBox and espBox.Parent and Run.esp then
 				local c = Run.esp.count
-				espBox.Text = string.format("Trong tầm nhìn:\nQuái %d  |  Boss %d  |  Người chơi %d\nNPC %d  |  Trái cây %d  |  Rương %d",
-					c.mob or 0, c.boss or 0, c.player or 0, c.npc or 0, c.fruit or 0, c.chest or 0)
+				espBox.Text = string.format("Trong tầm nhìn:\nQuái %d  |  Boss %d  |  Người chơi %d\nNPC %d  |  Trái cây %d  |  Rương %d  |  Đã thử nhặt %d",
+					c.mob or 0, c.boss or 0, c.player or 0, c.npc or 0, c.fruit or 0, c.chest or 0, Run.fruitTaken or 0)
 			end
 			if shopBox and shopBox.Parent and Run.shop then
 				local s = Run.shop
 				shopBox.Text = string.format("%s\nDanh sách hàng: %s\nLần mua gần nhất: %s", s.tplText, s.scanInfo, s.last)
 			end
+			if dataBox and dataBox.Parent and Run.export then dataBox.Text = Run.export.last end
 		end)
 	end
 end)
