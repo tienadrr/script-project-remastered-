@@ -1,6 +1,6 @@
--- Frost Farm loader: core + ext + ext2 + ext3 + ext4 + UI + uiext. Mỗi mảnh mở rộng được biên dịch riêng trước; mảnh lỗi cú pháp bị bỏ và in rõ tên file + dòng lỗi; lỗi lúc chạy của từng mảnh cũng được in ra.
+-- Frost Farm loader: core + ext..ext5 + UI + uiext. Mỗi mảnh mở rộng được biên dịch riêng trước; mảnh lỗi cú pháp bị bỏ và in rõ tên file + dòng lỗi; lỗi lúc chạy của từng mảnh cũng được in ra.
 local BASE = "https://raw.githubusercontent.com/tienadrr/script-project-remastered-/main/"
-local BUILD = "20261227-aurora-4"
+local BUILD = "20261227-aurora-5"
 
 local function get(file)
 	local ok, body = pcall(game.HttpGet, game, BASE .. file .. "?v=" .. BUILD)
@@ -26,7 +26,10 @@ local function piece(file)
 	end
 	return src
 end
-local ext, ext2, ext3, ext4 = piece("frostfarm_ext.lua"), piece("frostfarm_ext2.lua"), piece("frostfarm_ext3.lua"), piece("frostfarm_ext4.lua")
+local exts = {}
+for _, name in ipairs({"frostfarm_ext.lua", "frostfarm_ext2.lua", "frostfarm_ext3.lua", "frostfarm_ext4.lua", "frostfarm_ext5.lua"}) do
+	exts[#exts + 1] = {label = name, src = piece(name)}
+end
 local uiext = piece("frostfarm_uiext.lua")
 
 local nl = string.char(10)
@@ -37,10 +40,11 @@ end
 -- UI chạy trong hàm con để không cộng local vào chunk core.
 local function compose(withExt)
 	local parts = {core}
-	if withExt and ext then parts[#parts + 1] = wrap("ext", ext) end
-	if withExt and ext2 then parts[#parts + 1] = wrap("ext2", ext2) end
-	if withExt and ext3 then parts[#parts + 1] = wrap("ext3", ext3) end
-	if withExt and ext4 then parts[#parts + 1] = wrap("ext4", ext4) end
+	if withExt then
+		for _, e in ipairs(exts) do
+			if e.src then parts[#parts + 1] = wrap(e.label, e.src) end
+		end
+	end
 	parts[#parts + 1] = "local function __FrostFarmBuildUI()"
 	parts[#parts + 1] = ui
 	if withExt and uiext then parts[#parts + 1] = wrap("uiext", uiext) end
