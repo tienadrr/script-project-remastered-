@@ -1,7 +1,7 @@
 --[[
   Frost Farm FX | lớp hiệu ứng giao diện chạy RIÊNG sau khi menu đã dựng xong.
   CHƯA CHẠY THỬ trong game. Không sửa frostfarm_ui.lua; chỉ thêm hiệu ứng lên giao diện có sẵn nên nếu file này lỗi thì menu và farm vẫn chạy bình thường.
-  Thêm: nhấn nút co nhẹ + gợn sóng, viền thẻ sáng khi rê chuột, bóng nhiều lớp quanh cửa sổ, viền cửa sổ chuyển màu xoay chậm,
+  Thêm: nhấn nút co nhẹ + gợn sóng, viền thẻ sáng khi rê chuột, viền cửa sổ chuyển màu xoay chậm,
   sóng lan quanh pill khi đang FARM. Nút/thẻ tạo sau này (danh sách Tele, dropdown) cũng tự có hiệu ứng.
 ]]
 
@@ -126,41 +126,9 @@ bind(gui.DescendantAdded, function(d)
 	if d:IsA("GuiButton") or d:IsA("UIStroke") then task.defer(consider, d) end
 end)
 
--- ===== Đổ bóng gọn: không tạo mảng đen dày tràn khỏi cửa sổ =====
-safe("bóng cửa sổ", function()
-	if not win then return end
-	local shadow = Instance.new("Frame")
-	shadow.Name = "FxShadow"
-	shadow.BackgroundTransparency = 1
-	shadow.BorderSizePixel = 0
-	shadow.Active = false
-	shadow.ZIndex = 29
-	shadow.Parent = gui
-	for i = 1, 3 do
-		local f = Instance.new("Frame")
-		f.AnchorPoint = Vector2.new(0.5, 0.5)
-		f.Position = UDim2.fromScale(0.5, 0.5)
-		f.Size = UDim2.new(1, i * 5, 1, i * 5)
-		f.BackgroundColor3 = Color3.fromRGB(5, 12, 24)
-		f.BackgroundTransparency = 0.92 + i * 0.02
-		f.BorderSizePixel = 0
-		f.ZIndex = 29
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 16 + i * 3)
-		c.Parent = f
-		f.Parent = shadow
-	end
-	local function sync()
-		shadow.Visible = win.Visible
-		local p, s = win.AbsolutePosition, win.AbsoluteSize
-		shadow.Position = UDim2.fromOffset(p.X, p.Y + 4)
-		shadow.Size = UDim2.fromOffset(s.X, s.Y)
-	end
-	bind(win:GetPropertyChangedSignal("AbsolutePosition"), sync)
-	bind(win:GetPropertyChangedSignal("AbsoluteSize"), sync)
-	bind(win:GetPropertyChangedSignal("Visible"), sync)
-	sync()
-end)
+-- The main window already has its own rounded gradient and UIStroke.
+-- Detached shadow frames can expose rectangular edges outside rounded corners
+-- on scaled mobile layouts, so this layer intentionally creates no shadow.
 
 -- ===== Viền cửa sổ chuyển màu xoay chậm =====
 safe("viền chuyển màu", function()
