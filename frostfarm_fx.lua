@@ -15,8 +15,8 @@ if not gui then
 	return
 end
 
-local ACCENT = Color3.fromRGB(120, 178, 218)
-local GOOD = Color3.fromRGB(71, 176, 130)
+local ACCENT = Color3.fromRGB(112, 207, 235)
+local GOOD = Color3.fromRGB(88, 196, 158)
 local alive, conns = true, {}
 local function bind(sig, fn)
 	local ok, c = pcall(function() return sig:Connect(fn) end)
@@ -126,33 +126,34 @@ bind(gui.DescendantAdded, function(d)
 	if d:IsA("GuiButton") or d:IsA("UIStroke") then task.defer(consider, d) end
 end)
 
--- ===== Bóng nhiều lớp quanh cửa sổ =====
+-- ===== Đổ bóng gọn: không tạo mảng đen dày tràn khỏi cửa sổ =====
 safe("bóng cửa sổ", function()
 	if not win then return end
 	local shadow = Instance.new("Frame")
 	shadow.Name = "FxShadow"
 	shadow.BackgroundTransparency = 1
 	shadow.BorderSizePixel = 0
+	shadow.Active = false
 	shadow.ZIndex = 29
 	shadow.Parent = gui
-	for i = 1, 5 do
+	for i = 1, 3 do
 		local f = Instance.new("Frame")
 		f.AnchorPoint = Vector2.new(0.5, 0.5)
 		f.Position = UDim2.fromScale(0.5, 0.5)
-		f.Size = UDim2.new(1, i * 8, 1, i * 8)
-		f.BackgroundColor3 = Color3.new(0, 0, 0)
-		f.BackgroundTransparency = 0.8 + i * 0.03
+		f.Size = UDim2.new(1, i * 5, 1, i * 5)
+		f.BackgroundColor3 = Color3.fromRGB(5, 12, 24)
+		f.BackgroundTransparency = 0.92 + i * 0.02
 		f.BorderSizePixel = 0
 		f.ZIndex = 29
 		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 16 + i * 4)
+		c.CornerRadius = UDim.new(0, 16 + i * 3)
 		c.Parent = f
 		f.Parent = shadow
 	end
 	local function sync()
 		shadow.Visible = win.Visible
 		local p, s = win.AbsolutePosition, win.AbsoluteSize
-		shadow.Position = UDim2.fromOffset(p.X, p.Y + 8)
+		shadow.Position = UDim2.fromOffset(p.X, p.Y + 4)
 		shadow.Size = UDim2.fromOffset(s.X, s.Y)
 	end
 	bind(win:GetPropertyChangedSignal("AbsolutePosition"), sync)
