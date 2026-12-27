@@ -297,7 +297,7 @@ end
 
 -- ===== Tuyết vật lý (bản mẫu của bạn): chỉ nằm ở thanh trái, dưới chữ; nhặt tuyết ở đáy để lăn người tuyết =====
 local snowLayer
-do   -- khối riêng để không vượt giới hạn 200 biến local của một hàm
+local function buildSnowLayer()
 -- ===== Smooth Physics Snow Layer strictly inside bottom of menu =====
 snowLayer = mk("Frame", {
 	Name = "SnowLayer",
@@ -786,6 +786,7 @@ bind(RunService.RenderStepped, function(rawDt)
 end)
 snowLayer.Visible = State.Snow
 end
+buildSnowLayer()
 
 -- ===== Thành phần: thẻ tile, công tắc, thanh trượt, danh sách =====
 local function card(p, h)
