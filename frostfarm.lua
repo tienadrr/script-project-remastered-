@@ -11,10 +11,11 @@ if not (okA and okB and type(core) == "string" and type(ui) == "string") then
 end
 
 -- Không nối UI trực tiếp vào scope top-level của core: số local tích lũy sẽ chạm giới hạn Luau.
+local nl = string.char(10)
 local source = core
-	.. "\\nlocal function __FrostFarmBuildUI()\\n"
+	.. nl .. "local function __FrostFarmBuildUI()" .. nl
 	.. ui
-	.. "\\nend\\nreturn __FrostFarmBuildUI()"
+	.. nl .. "end" .. nl .. "return __FrostFarmBuildUI()"
 
 local fn, err = loadstring(source, "@frostfarm")
 if not fn then
