@@ -552,7 +552,7 @@ function Q.ensure(name)
 			local me = hrp()
 			local checkPos = (npcRoot and npcRoot.Parent and npcRoot.Position) or npcPos
 			local distance = me and (me.Position - checkPos).Magnitude or math.huge
-			if distance > 12 then
+			if distance > 8 then
 				Q.last = "đang đến NPC: " .. tostring(npcName)
 				Run.status = "Đến NPC nhận quest: " .. tostring(npcName)
 				local arrived = reach(npcPos)
@@ -572,7 +572,7 @@ function Q.ensure(name)
 			me = hrp()
 			checkPos = (npcRoot and npcRoot.Parent and npcRoot.Position) or npcPos
 			distance = me and (me.Position - checkPos).Magnitude or math.huge
-			if distance > 18 then
+			if distance > 10 then
 				Q.last = string.format("chưa đủ gần NPC %s (%.0f studs)", tostring(npcName), distance)
 				Q.nextTry = os.clock() + 12
 				return
