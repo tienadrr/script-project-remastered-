@@ -53,7 +53,7 @@ local R = {
 local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 local Config = {
 	TweenSpeed = 160, FarArea = 350, FastHop = true,                                        -- CHƯA TINH CHỈNH
-	FarmDist = 5.5, FarmHeight = 9, FarmDistMin = 3, ReachStep = 1,                           -- tầm đứng cách quái: CHƯA TINH CHỈNH, tự canh khi bật "Tự canh tầm đánh"
+	FarmDist = 4.5, FarmHeight = 7.5, FarmDistMin = 3, ReachStep = 1,                           -- tầm đứng cách quái: CHƯA TINH CHỈNH, tự canh khi bật "Tự canh tầm đánh"
 	SpeedMul = 1.0, DefaultM1Gap = 0.5, UseComboGap = true, KillTimeout = 25, StuckTime = 5,
 	LevelMargin = 0, AroundRadius = 250, YLimit = 30000,                                    -- Galley Captain trong dump ở Y=130687
 	BringRadius = 350, BringMax = 8, BringMin = 3, SweepMaxDist = 600, SweepGap = 8,
@@ -117,7 +117,7 @@ State.AutoReach, State.AutoPace, State.Snow = true, true, true
 local function clampCfg()
 	Config.SpeedMul = math.clamp(Config.SpeedMul, 1, 2)
 	Config.FarmDist = math.clamp(Config.FarmDist, Config.FarmDistMin, 18)
-	Config.FarmHeight = math.clamp(Config.FarmHeight, 0, 12)
+	Config.FarmHeight = math.clamp(Config.FarmHeight, 0, 16)
 	Config.BringMin = math.clamp(math.floor(Config.BringMin), 1, 8)
 	Config.BringRadius = math.clamp(Config.BringRadius, 50, 500)
 	Config.DodgeHp = math.clamp(Config.DodgeHp, 0.2, 0.9)
@@ -600,7 +600,11 @@ local function walkToQuestNpc(position, standalone)
 		local connection = h.MoveToFinished:Connect(function(ok)
 			done, reached = true, ok
 		end)
-		h:MoveTo(goal)
+		local moveOk = pcall(function() h:MoveTo(goal) end)
+		if not moveOk then
+			pcall(function() connection:Disconnect() end)
+			return false
+		end
 		local deadline = os.clock() + maxWait
 		while allowed() and not done and os.clock() < deadline do
 			current = hrp()
@@ -629,7 +633,7 @@ local function walkToQuestNpc(position, standalone)
 		for i = 2, #waypoints do
 			local waypoint = waypoints[i]
 			if waypoint.Action == Enum.PathWaypointAction.Jump then
-				h:ChangeState(Enum.HumanoidStateType.Jumping)
+				pcall(function() h:ChangeState(Enum.HumanoidStateType.Jumping) end)
 			end
 			local current = hrp()
 			local distance = current and (waypoint.Position - current.Position).Magnitude or 0
@@ -1372,7 +1376,7 @@ local function sweepForMobs(name, mob)
 	return true
 end
 
--- Giành quyền điều khiển quái chưa thuộc về mình: nhảy sát quái, đợi isnetworkowner, rồi quay về chỗ đứng
+-- Farm trên đầu mục tiêu; gom chỉ tác động lên NPC khi client có network ownership.
 Run.reachLock = 0   -- khoá thử tầm xa hơn tới thời điểm này
 local function farmStep()
 	local me, h = hrp(), hum()
@@ -1391,17 +1395,28 @@ local function farmStep()
 	if State.Bring and State.Sweep and sweepForMobs(name, mob) then return end   -- đã dịch chuyển: chọn lại mục tiêu ở vòng sau
 
 	local er, eh = rootOf(mob), mob:FindFirstChildOfClass("Humanoid")
-	-- đứng cố định trong thế giới, cách quái Run.reach studs (ngang) và FarmHeight studs (cao), mặt hướng về quái
+	-- Đứng phía trên mục tiêu, lệch ngang nhẹ để giảm va chạm với vùng đánh của quái.
 	local look = er.CFrame.LookVector
 	local standDir = Vector3.new(-look.X, 0, -look.Z)
 	if standDir.Magnitude < 0.1 then
 		standDir = Vector3.new(me.Position.X - er.Position.X, 0, me.Position.Z - er.Position.Z)
 	end
 	standDir = standDir.Magnitude > 0.1 and standDir.Unit or Vector3.new(0, 0, 1)
-	local anchor = packCenter(mob, name) or er.Position
+	local bringAnchor = packCenter(mob, name) or er.Position
 	local function place()
-		local base = anchor
+		local base = er.Position
 		return CFrame.lookAt(base + standDir * Run.reach + Vector3.new(0, Config.FarmHeight, 0), base)
+	end
+	local function moveToFarmPose(desired)
+		local current = hrp()
+		if not current then return end
+		local distance = (desired.Position - current.Position).Magnitude
+		if distance <= 0.15 then
+			current.CFrame = desired
+			return
+		end
+		local maxStep = math.clamp(Config.TweenSpeed * 0.02, 2, 8)
+		current.CFrame = current.CFrame:Lerp(desired, math.clamp(maxStep / distance, 0, 1))
 	end
 	local dist = (er.Position - me.Position).Magnitude
 	if dist > Config.FarArea then
@@ -1416,7 +1431,7 @@ local function farmStep()
 		end
 	elseif dist > Run.reach + 6 then
 		if Config.FastHop then
-			me.CFrame = place()   -- nhảy thẳng tới quái kế tiếp, không tween
+			moveToFarmPose(place())   -- tiếp cận nhanh theo từng bước ngắn, không giật CFrame
 		else
 			local tw = TweenService:Create(me, TweenInfo.new(dist / Config.TweenSpeed, Enum.EasingStyle.Linear), {CFrame = place()})
 			tw:Play()
@@ -1449,20 +1464,14 @@ local function farmStep()
 		end
 		if now >= resumeAt then
 			me.AssemblyLinearVelocity = Vector3.zero
-			local desired = place()
-			local offset = (desired.Position - me.Position).Magnitude
-			if offset > 0.15 then
-				me.CFrame = me.CFrame:Lerp(desired, math.clamp(0.38 + offset * 0.012, 0.38, 0.78))
-			else
-				me.CFrame = desired
-			end
+			moveToFarmPose(place())
 		end
 
 		if State.Bring and now - lastBring > 0.35 then
 			lastBring = now
 			local centre = packCenter(mob, name)
-			if centre and (centre - anchor).Magnitude > 3 then anchor = centre end
-			bringMobs(mob, name, anchor)
+			if centre and (centre - bringAnchor).Magnitude > 3 then bringAnchor = centre end
+			bringMobs(mob, name, bringAnchor)
 		end
 		if eh then
 			if eh.Health < lastHp then
@@ -1728,25 +1737,28 @@ end)
 
 -- ===== Fruit ESP =====
 local fruitEsp = {}
-local function fruitObject(inst)
-	if not (inst:IsA("Model") or inst:IsA("Tool") or inst:IsA("BasePart")) then return nil end
-	local current = inst
-	local name = current.Name:lower()
-	local tagged = current:GetAttribute("IsFruit") == true or current:GetAttribute("FruitName") ~= nil
-	local inFruitFolder = false
-	local parent = current.Parent
+local fruitCandidates = setmetatable({}, {__mode = "k"})
+local fruitCacheReady = false
+local function fruitSignal(obj)
+	local n = obj.Name:lower()
+	return obj:GetAttribute("IsFruit") == true or obj:GetAttribute("FruitName") ~= nil or n:find("fruit", 1, true) ~= nil
+end
+local function inFruitFolder(obj)
+	local parent = obj.Parent
 	while parent and parent ~= workspace do
-		if parent.Name:lower():find("fruit", 1, true) then inFruitFolder = true break end
+		if parent.Name:lower():find("fruit", 1, true) then return true end
 		parent = parent.Parent
 	end
-	if not (tagged or name:find("fruit", 1, true) or inFruitFolder) then return nil end
+	return false
+end
+local function fruitObject(inst)
+	if not (inst:IsA("Model") or inst:IsA("Tool") or inst:IsA("BasePart")) then return nil end
+	if not (fruitSignal(inst) or inFruitFolder(inst)) then return nil end
 	if inst:IsA("BasePart") then
 		local model = inst:FindFirstAncestorOfClass("Model")
-		if model and (model:GetAttribute("IsFruit") == true or model.Name:lower():find("fruit", 1, true)) then
-			current = model
-		end
+		if model and (fruitSignal(model) or inFruitFolder(model)) then return model end
 	end
-	return current
+	return inst
 end
 local function fruitRoot(inst)
 	if inst:IsA("BasePart") then return inst end
@@ -1763,13 +1775,32 @@ local function clearFruitESP(inst)
 		fruitEsp[inst] = nil
 	end
 end
+local function rememberFruit(inst)
+	local node = fruitObject(inst)
+	if node then fruitCandidates[node] = true end
+end
+local function buildFruitCache()
+	for _, inst in ipairs(workspace:GetDescendants()) do rememberFruit(inst) end
+	fruitCacheReady = true
+end
+bind(workspace.DescendantAdded, function(inst)
+	task.defer(function()
+		if Alive then pcall(rememberFruit, inst) end
+	end)
+end)
+bind(workspace.DescendantRemoving, function(inst)
+	if fruitCandidates[inst] then
+		clearFruitESP(inst)
+		fruitCandidates[inst] = nil
+	end
+end)
 local function refreshFruitESP()
+	if not fruitCacheReady then buildFruitCache() end
 	local keep, count = {}, 0
 	local me = State.FruitESP and hrp()
 	if me then
-		for _, inst in ipairs(workspace:GetDescendants()) do
-			local node = fruitObject(inst)
-			if node and node.Parent and not keep[node] then
+		for node in pairs(fruitCandidates) do
+			if node and node.Parent then
 				local root = fruitRoot(node)
 				if root then
 					local distance = (root.Position - me.Position).Magnitude
