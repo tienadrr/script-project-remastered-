@@ -1,4 +1,4 @@
--- Frost Farm UI EXT v5 (Aurora): gọn gàng, dễ nhìn, Việt hoá. Đã bỏ chẩn đoán, xuất dữ liệu, các tùy chỉnh nhịp đánh phức tạp.
+-- Frost Farm UI EXT v6 (Aurora): thẻ tổng quan có thanh tiến độ nhiệm vụ, tiêu đề mục có dải màu, gọn gàng, Việt hoá.
 -- Chạy trong phạm vi hàm UI. CHƯA CHẠY THỬ trong game. Mỗi tab dựng trong pcall riêng: lỗi tab nào in cảnh báo tab đó.
 local function safe(label, fn)
 	local ok, err = pcall(fn)
@@ -17,30 +17,56 @@ local function fmtNum(n)
 	if string.sub(out, 1, 1) == "," then out = string.sub(out, 2) end
 	return out
 end
+-- Tiêu đề mục: dải màu nhấn + chữ đậm
+local function sec(p, text)
+	local row = mk("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
+	round(mk("Frame", {BackgroundColor3 = C.accent, Size = UDim2.fromOffset(4, 14), Position = UDim2.fromOffset(2, 8), BorderSizePixel = 0, ZIndex = 34}, row), 2)
+	mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 2), Size = UDim2.new(1, -14, 1, -2), Font = FONT_BOLD, TextSize = 12,
+		TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left, Text = text, ZIndex = 34}, row)
+	return row
+end
+-- Thẻ tổng quan: chấm trạng thái, dòng trạng thái, thanh tiến độ nhiệm vụ, dòng số liệu nhỏ
+local function hero(p)
+	local card = round(mk("Frame", {BackgroundColor3 = C.card2, Size = UDim2.new(1, 0, 0, 96), LayoutOrder = p:next(), BorderSizePixel = 0, ZIndex = 33}, p.frame), 14)
+	stroke(card, 0.6, 1, C.accent)
+	mk("UIGradient", {Color = ColorSequence.new(C.hover, C.card), Rotation = 90}, card)
+	local dot = round(mk("Frame", {BackgroundColor3 = C.off, Size = UDim2.fromOffset(10, 10), Position = UDim2.fromOffset(14, 15), BorderSizePixel = 0, ZIndex = 34}, card), 5)
+	local title = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(32, 8), Size = UDim2.new(1, -44, 0, 24), Font = FONT_BOLD, TextSize = 15,
+		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.text, TextTruncate = Enum.TextTruncate.AtEnd, Text = "Đang tắt", ZIndex = 34}, card)
+	local sub = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 34), Size = UDim2.new(1, -28, 0, 18), Font = FONT_MED, TextSize = 12,
+		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.sub, TextTruncate = Enum.TextTruncate.AtEnd, Text = "Nhiệm vụ: -", ZIndex = 34}, card)
+	local barBg = round(mk("Frame", {BackgroundColor3 = C.dark, Position = UDim2.new(0, 14, 0, 58), Size = UDim2.new(1, -28, 0, 8), BorderSizePixel = 0, ZIndex = 34}, card), 4)
+	local fill = round(mk("Frame", {BackgroundColor3 = C.accent, Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, ZIndex = 35}, barBg), 4)
+	local info = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.new(0, 14, 0, 72), Size = UDim2.new(1, -28, 0, 16), Font = FONT_MED, TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.sub, TextTruncate = Enum.TextTruncate.AtEnd, Text = "", ZIndex = 34}, card)
+	return {dot = dot, title = title, sub = sub, fill = fill, info = info}
+end
 local function statRow(p, caps)
 	local n = #caps
 	local row = mk("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 58), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
 	mk("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, row)
 	local vals = {}
+	local tints = {C.accent, C.good, Color3.fromRGB(255, 214, 140)}
 	for i, cap in ipairs(caps) do
 		local cell = round(mk("Frame", {BackgroundColor3 = C.card, Size = UDim2.new(1 / n, -(6 * (n - 1) / n), 1, 0), BorderSizePixel = 0, LayoutOrder = i, ZIndex = 33}, row), 12)
-		stroke(cell, 0.8, 1, C.accent)
-		vals[i] = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 8), Size = UDim2.new(1, 0, 0, 24), Font = FONT_BOLD, TextSize = 19, TextColor3 = C.accent, Text = "0", ZIndex = 34}, cell)
+		stroke(cell, 0.8, 1, tints[i] or C.accent)
+		round(mk("Frame", {BackgroundColor3 = tints[i] or C.accent, Size = UDim2.new(0, 22, 0, 3), Position = UDim2.new(0.5, -11, 0, 0), BorderSizePixel = 0, ZIndex = 34}, cell), 2)
+		vals[i] = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 9), Size = UDim2.new(1, 0, 0, 24), Font = FONT_BOLD, TextSize = 19, TextColor3 = tints[i] or C.accent, Text = "0", ZIndex = 34}, cell)
 		mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, 0, 0, 16), Font = FONT_MED, TextSize = 11, TextColor3 = C.sub, Text = cap, ZIndex = 34}, cell)
 	end
 	return vals
 end
 
-local farmBox, learnBox, shopBox, guardBox, rowA, farmToggle
+local heroUi, learnBox, shopBox, guardBox, rowA, farmToggle
 local lastFarmUi = nil
 
 -- ===== Tab Cày Quái =====
 safe("tab Cày Quái", function()
 	if Config.Mode == "Around" then Config.Mode = "Level" end
 	wipe(pFarm)
+	heroUi = hero(pFarm)
 	rowA = statRow(pFarm, {"Cấp", "Đã hạ", "Hạ mỗi giờ"})
-	farmBox = infoBox(pFarm, 58)
-	section(pFarm, "CÀY QUÁI")
+	sec(pFarm, "CÀY QUÁI")
 	farmToggle = toggle(pFarm, "Tự động cày quái", function() return State.Farm end, function(v)
 		State.Farm = v
 		if v then currentType = nil else setStatus("Tắt") end
@@ -83,25 +109,27 @@ safe("tab Cày Quái", function()
 		if e.mode == "Manual" then Config.TargetName = e.name elseif e.mode == "Boss" then Config.BossName = e.name end
 		currentType = nil
 	end)
-	section(pFarm, "CHIẾN ĐẤU")
+	sec(pFarm, "CHIẾN ĐẤU")
 	toggle(pFarm, "Gom quái thành cụm", function() return State.Bring end, function(v)
 		State.Bring = v
-		if v and not isnetworkowner then toast("Executor không có isnetworkowner: chỉ đứng lệch về tâm cụm, không kéo được quái") end
-	end, "Kéo quái về một chỗ để đánh cả cụm cùng lúc")
+		if v and not isnetworkowner then toast("Executor không có isnetworkowner: không kéo được quái, chỉ đứng giữa cụm") end
+	end, "Giữ quái dưới chân mỗi khung hình, không cho đi lại")
+	slider(pFarm, "Tốc độ đánh", 1, 20, 1, function() return Config.HitRate end, function(v)
+		Config.HitRate = v
+		Config.HitGap = 1 / v
+		Config.GapSet = Config.HitGap
+	end, "%d đòn/giây")
+	toggle(pFarm, "Luân phiên vũ khí", function() return State.SwapWeapon end, function(v) State.SwapWeapon = v end, "Đổi qua lại cận chiến và kiếm để đánh dày hơn, cần từ 2 vũ khí")
 	slider(pFarm, "Tốc độ bay", 100, 1000, 50, function() return Config.FlySpeed end, function(v)
 		Config.FlySpeed = v
 		if Run.fly then Run.fly.scale = 1 end
 	end, "%d studs/giây")
-	slider(pFarm, "Nhịp đánh", 0.05, 0.5, 0.01, function() return Config.HitGap end, function(v)
-		Config.HitGap = v
-		Config.GapSet = v
-	end, "%.2f giây")
 	toggle(pFarm, "Dùng kỹ năng", function() return State.Skill.Z end, function(v)
 		for k in pairs(State.Skill) do State.Skill[k] = v end
 	end, "Z có sẵn; X, C, V cần dùng tay 1 lần để script học")
 	toggle(pFarm, "Giảm tiếng đánh", function() return State.QuietCombat end, function(v) State.QuietCombat = v end)
 	toggle(pFarm, "Chống chết", function() return State.AntiDeath end, function(v) State.AntiDeath = v end, "Máu dưới 35% thì lên cao chờ hồi đến 80% rồi cày tiếp")
-	section(pFarm, "ĐÒN ĐÁNH NHANH")
+	sec(pFarm, "ĐÒN ĐÁNH NHANH")
 	learnBox = infoBox(pFarm, 40)
 	toggle(pFarm, "Học đòn đánh", function() return Run.learn and Run.learn.learning end, function(v)
 		if Run.learn then
@@ -111,8 +139,8 @@ safe("tab Cày Quái", function()
 			toast("Thiếu phần mở rộng học đòn")
 		end
 	end, "Bật, tự đánh 1 con quái bằng tay, rồi tắt")
-	toggle(pFarm, "Dùng đòn đã học", function() return State.UseLearned end, function(v) State.UseLearned = v end, "Đánh bằng đúng lệnh game vừa học, theo nhịp đánh ở trên")
-	section(pFarm, "CỘNG ĐIỂM")
+	toggle(pFarm, "Dùng đòn đã học", function() return State.UseLearned end, function(v) State.UseLearned = v end, "Đánh bằng đúng lệnh game vừa học, theo tốc độ đánh ở trên")
+	sec(pFarm, "CỘNG ĐIỂM")
 	toggle(pFarm, "Tự cộng điểm chỉ số", function() return State.AutoStat end, function(v) State.AutoStat = v end)
 	local STAT_VN = {{"Cận chiến", "Melee"}, {"Phòng thủ", "Defense"}, {"Kiếm", "Sword"}, {"Súng", "Gun"}, {"Trái", "Blox Fruit"}}
 	dropdown(pFarm, "Cộng vào", function()
@@ -134,7 +162,7 @@ end)
 -- ===== Tab Định Vị (ESP) =====
 safe("tab Định Vị", function()
 	wipe(pFruit)
-	section(pFruit, "HIỆN THỊ")
+	sec(pFruit, "HIỆN THỊ")
 	toggle(pFruit, "Quái thường", function() return State.EspMob end, function(v) State.EspMob = v end)
 	toggle(pFruit, "Boss", function() return State.EspBoss end, function(v) State.EspBoss = v end)
 	toggle(pFruit, "Người chơi", function() return State.EspPlayer end, function(v) State.EspPlayer = v end)
@@ -276,35 +304,30 @@ end)
 -- ===== Tab Cài Đặt =====
 safe("tab Cài Đặt", function()
 	wipe(pMisc)
-	section(pMisc, "HIỆU NĂNG")
+	sec(pMisc, "HIỆU NĂNG")
+	toggle(pMisc, "Siêu giảm lag", function() return State.UltraLite end, function(v)
+		if Run.ultra then Run.ultra(v) else toast("Thiếu phần mở rộng giảm lag") end
+	end, "Hạ đồ họa tối đa, tắt bóng, hiệu ứng và đổi vật liệu bản đồ; khôi phục vật liệu cần vào lại server")
 	toggle(pMisc, "Tắt hình ảnh 3D", function() return State.NoRender end, function(v)
 		State.NoRender = v
 		applyRender(v)
-	end)
-	toggle(pMisc, "Giảm đồ họa", function() return State.LowGfx end, function(v)
-		State.LowGfx = v
-		setLowGfx(v)
-	end)
-	toggle(pMisc, "Ẩn hiệu ứng đòn và số sát thương", function() return State.HideFx end, function(v)
-		State.HideFx = v
-		if v then sweepSpam() end
-	end)
+	end, "Màn hình game đen, menu vẫn hiện, FPS cao nhất")
 	slider(pMisc, "Giới hạn khung hình (0 = mặc định)", 0, 120, 5, function() return Config.FpsCap end, function(v)
 		Config.FpsCap = v
 		applyFpsCap(v)
 	end)
-	section(pMisc, "GIAO DIỆN")
+	sec(pMisc, "GIAO DIỆN")
 	slider(pMisc, "Cỡ menu", 0.6, 1.2, 0.05, function() return Config.UIScale end, function(v)
 		Config.UIScale = v
 		applyUIScale()
 	end, "x%.2f")
 	toggle(pMisc, "Tuyết rơi trên menu", function() return State.Snow end, function(v) State.Snow = v end)
-	section(pMisc, "BẢO VỆ")
+	sec(pMisc, "BẢO VỆ")
 	guardBox = infoBox(pMisc, 40)
 	toggle(pMisc, "Chống văng", function() return State.AntiKick end, function(v) State.AntiKick = v end, "Chặn Kick do script game gọi; Kick từ server thì không chặn được")
 	toggle(pMisc, "Tự vào lại khi bị ngắt kết nối", function() return State.AutoRejoin end, function(v) State.AutoRejoin = v end, "Vào lại, nạp lại script, tự bật cày")
 	toggle(pMisc, "Chặn remote nghi vấn", function() return State.BlockReports end, function(v) State.BlockReports = v end, "Đoán theo tên, có thể chặn nhầm; mặc định tắt")
-	section(pMisc, "CÔNG CỤ")
+	sec(pMisc, "CÔNG CỤ")
 	button(pMisc, "Gỡ script", function()
 		if env.FrostFarmUnload then env.FrostFarmUnload() end
 	end)
@@ -338,10 +361,10 @@ for _, d in ipairs(gui:GetDescendants()) do
 	end
 end
 
--- ===== Làm sáng các gradient cứng màu tối (chạy SAU khi dựng tab mới) =====
+-- ===== Làm sáng các gradient cứng màu tối (chạy SAU khi dựng tab mới; thẻ tổng quan tự dùng màu riêng nên bỏ qua) =====
 local function lift(c) return c:Lerp(Color3.fromRGB(112, 152, 232), 0.55) end
 for _, g in ipairs(gui:GetDescendants()) do
-	if g:IsA("UIGradient") then
+	if g:IsA("UIGradient") and not (heroUi and g.Parent == heroUi.title.Parent) then
 		local nk = {}
 		for i, k in ipairs(g.Color.Keypoints) do nk[i] = ColorSequenceKeypoint.new(k.Time, lift(k.Value)) end
 		g.Color = ColorSequence.new(nk)
@@ -378,14 +401,23 @@ task.spawn(function()
 				rowA[2].Text = tostring(Run.kills)
 				rowA[3].Text = tostring(perHour)
 			end
-			if farmBox and farmBox.Parent then
-				local b = Run.bring
-				local f = Run.fly
+			if heroUi and heroUi.title.Parent then
+				local b, f = Run.bring, Run.fly
 				local status = (string.gsub(Run.status, "Lv", "Cấp"))
-				farmBox.Text = string.format("%s\nNhiệm vụ: %s\nBay %d studs/giây  |  Nhịp đánh %.2fs  |  Trúng %d%%  |  Gom %d/%d",
-					status, Q.last,
-					math.floor(math.clamp(Config.FlySpeed * (f and f.scale or 1), 120, 1000)), Run.attackGap or Config.HitGap, hitRate(),
-					b.moved + b.held, b.cand)
+				heroUi.title.Text = State.Farm and status or "Đang tắt"
+				heroUi.dot.BackgroundColor3 = State.Farm and C.good or C.off
+				local qa = Q.active
+				if qa and tonumber(qa.need) and tonumber(qa.need) > 0 then
+					local ratio = math.clamp((tonumber(qa.progress) or 0) / tonumber(qa.need), 0, 1)
+					heroUi.sub.Text = string.format("Nhiệm vụ: %s  %s/%s", tostring(qa.mob), tostring(qa.progress or 0), tostring(qa.need))
+					heroUi.fill.Size = UDim2.fromScale(ratio, 1)
+				else
+					heroUi.sub.Text = "Nhiệm vụ: " .. tostring(Q.last)
+					heroUi.fill.Size = UDim2.fromScale(0, 1)
+				end
+				heroUi.info.Text = string.format("Bay %d  |  %.1f đòn/giây  |  Trúng %d%%  |  Gom %d/%d  |  Vũ khí %d",
+					math.floor(math.clamp(Config.FlySpeed * (f and f.scale or 1), 120, 1000)), 1 / math.max(0.05, Run.attackGap or Config.HitGap), hitRate(),
+					b.moved + b.held, b.cand + 1, Run.swapTools or 0)
 			end
 			if learnBox and learnBox.Parent and Run.learn then learnBox.Text = Run.learn.note end
 			if guardBox and guardBox.Parent and Run.guard then

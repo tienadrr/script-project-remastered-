@@ -1,6 +1,6 @@
--- Frost Farm loader: core + ext..ext5 + UI + uiext. Mỗi mảnh mở rộng được biên dịch riêng trước; mảnh lỗi cú pháp bị bỏ và in rõ tên file + dòng lỗi; lỗi lúc chạy của từng mảnh cũng được in ra.
+-- Frost Farm loader: core + ext..ext6 + UI + uiext. Mỗi mảnh mở rộng được biên dịch riêng trước; mảnh lỗi cú pháp bị bỏ và in rõ tên file + dòng lỗi; lỗi lúc chạy của từng mảnh cũng được in ra.
 local BASE = "https://raw.githubusercontent.com/tienadrr/script-project-remastered-/main/"
-local BUILD = "20261227-aurora-5"
+local BUILD = "20261228-aurora-6"
 
 local function get(file)
 	local ok, body = pcall(game.HttpGet, game, BASE .. file .. "?v=" .. BUILD)
@@ -27,7 +27,7 @@ local function piece(file)
 	return src
 end
 local exts = {}
-for _, name in ipairs({"frostfarm_ext.lua", "frostfarm_ext2.lua", "frostfarm_ext3.lua", "frostfarm_ext4.lua", "frostfarm_ext5.lua"}) do
+for _, name in ipairs({"frostfarm_ext.lua", "frostfarm_ext2.lua", "frostfarm_ext3.lua", "frostfarm_ext4.lua", "frostfarm_ext5.lua", "frostfarm_ext6.lua"}) do
 	exts[#exts + 1] = {label = name, src = piece(name)}
 end
 local uiext = piece("frostfarm_uiext.lua")
