@@ -10,6 +10,7 @@ local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local PathfindingService = game:GetService("PathfindingService")
 local UIS = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
 local HttpService = game:GetService("HttpService")
@@ -52,7 +53,7 @@ local R = {
 local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 local Config = {
 	TweenSpeed = 160, FarArea = 350, FastHop = true,                                        -- CHƯA TINH CHỈNH
-	FarmDist = 10, FarmHeight = 3, FarmDistMin = 3, ReachStep = 2,                           -- tầm đứng cách quái: CHƯA TINH CHỈNH, tự canh khi bật "Tự canh tầm đánh"
+	FarmDist = 5.5, FarmHeight = 9, FarmDistMin = 3, ReachStep = 1,                           -- tầm đứng cách quái: CHƯA TINH CHỈNH, tự canh khi bật "Tự canh tầm đánh"
 	SpeedMul = 1.0, DefaultM1Gap = 0.5, UseComboGap = true, KillTimeout = 25, StuckTime = 5,
 	LevelMargin = 0, AroundRadius = 250, YLimit = 30000,                                    -- Galley Captain trong dump ở Y=130687
 	BringRadius = 350, BringMax = 8, BringMin = 3, SweepMaxDist = 600, SweepGap = 8,
@@ -68,10 +69,11 @@ local State = {
 	Farm = false, Quest = true, SafeMode = false, Noclip = false, ESP = false, Speed = false, InfJump = false,
 	AutoStat = false, Bring = true, Highlight = true, HideFx = true, LowGfx = false, NoRender = false, TpNoclip = false,
 	AutoDodge = false, AutoReach = true, AutoPace = true, Sweep = true, Snow = true,
+	FruitESP = false, QuietCombat = true,
 	Skill = {Z = false, X = false, C = false, V = false},
 }
 local Run = {kills = 0, status = "Tắt", statsText = "Chưa đọc", info = nil, tpFails = 0, lastFail = "chưa có",
-	dmg = {}, brought = 0, pendingToast = nil, diag = "Bấm 'Chẩn đoán' khi farm bị kẹt",
+	dmg = {}, brought = 0, pendingToast = nil, diag = "Bấm 'Chẩn đoán' khi farm bị kẹt", fruitCount = 0,
 	reach = 0, rev = 0, pace = 1, goodReach = 0, learned = 0, paceFired = 0, paceLanded = 0, fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
 
 -- ===== Lưu / nạp =====
@@ -80,7 +82,7 @@ local SAVE_CFG = {"TweenSpeed", "SpeedMul", "FarArea", "LevelMargin", "AroundRad
 	"SafeLow", "SafeHigh", "EspRange", "FpsCap", "Mode", "TargetName", "BossName", "TeleportMode", "StatChoice",
 	"FarmDist", "FarmHeight", "BringMin", "DodgeHp", "DodgeCooldown", "UIScale", "DodgeKey"}
 local SAVE_ST = {"Quest", "Noclip", "ESP", "Speed", "InfJump", "AutoStat", "Bring", "Highlight",
-	"AutoReach", "AutoPace", "Sweep", "Snow"}
+	"AutoReach", "AutoPace", "Sweep", "Snow", "FruitESP", "QuietCombat"}
 local function saveSettings()
 	if not writefile then return false end
 	local d = {ver = 3, cfg = {}, st = {}, skill = {}}
@@ -222,20 +224,23 @@ Q.npcNames = {
 
 -- Tìm NPC đang có trong Workspace trước; nếu game chưa stream NPC thì dùng điểm đứng đã quan sát.
 local function resolveQuestNpc(entry)
-	local folder = workspace:FindFirstChild("NPCs") or NPCFolder
 	local npcName = entry and Q.npcNames[entry.key]
+	local folder = workspace:FindFirstChild("NPCs", true) or NPCFolder
 	local model = folder and npcName and folder:FindFirstChild(npcName)
 	if not model and folder and npcName then
 		for _, child in ipairs(folder:GetDescendants()) do
-			if child:IsA("Model") and child.Name == npcName then
-				model = child
-				break
-			end
+			if child:IsA("Model") and child.Name == npcName then model = child break end
+		end
+	end
+	-- NPC có thể nằm ngoài Workspace.NPCs hoặc được stream vào sau khi script khởi chạy.
+	if not model and npcName then
+		for _, child in ipairs(workspace:GetDescendants()) do
+			if child:IsA("Model") and child.Name == npcName then model = child break end
 		end
 	end
 	local npcRoot = model and rootOf(model)
 	if npcRoot then
-		local stand = npcRoot.Position + npcRoot.CFrame.LookVector * 4 + Vector3.new(0, 2, 0)
+		local stand = npcRoot.Position + npcRoot.CFrame.LookVector * 4
 		return stand, npcRoot, npcName
 	end
 	local fallback = entry and Q.npc[entry.key]
@@ -438,9 +443,9 @@ local function pickType()
 			local age = math.max(0, now - (k.lastSeen or now))
 			local fresh = math.max(0, 18 - age / 4)
 			-- Ưu tiên level cao nhưng vừa sức, điểm spawn gần, có quái đang tải và quest hợp lệ.
-			local score = k.level * 1.15 + loaded * 14
-				- math.min(nearest, 1600) * 0.055 + fresh
-			if quest then score = score + 65 end
+			local score = k.level * 1000 + loaded * 6
+				- math.min(nearest, 1600) * 0.02 + fresh
+			if quest then score = score + 120 end
 			if not bestScore or score > bestScore then
 				bestName, bestScore = name, score
 			end
@@ -578,6 +583,72 @@ local function reach(pos)
 	return false
 end
 
+-- Đi bộ theo đường tới NPC; không lấy CFrame teleport làm bằng chứng đã tới gần.
+local function walkToQuestNpc(position, standalone)
+	local h, me = hum(), hrp()
+	if not (h and me and typeof(position) == "Vector3") then return false end
+	local function allowed()
+		return Alive and (standalone or (State.Farm and State.Quest))
+	end
+	local destination = groundPos(position, 16, 120)
+	local function moveStep(goal, maxWait)
+		if not allowed() then return false end
+		local current = hrp()
+		if not current then return false end
+		if (current.Position - goal).Magnitude <= 5 then return true end
+		local done, reached = false, false
+		local connection = h.MoveToFinished:Connect(function(ok)
+			done, reached = true, ok
+		end)
+		h:MoveTo(goal)
+		local deadline = os.clock() + maxWait
+		while allowed() and not done and os.clock() < deadline do
+			current = hrp()
+			if current and (current.Position - goal).Magnitude <= 5 then
+				done, reached = true, true
+				break
+			end
+			task.wait(0.1)
+		end
+		pcall(function() connection:Disconnect() end)
+		current = hrp()
+		return reached or (current ~= nil and (current.Position - goal).Magnitude <= 6)
+	end
+	local pathOk, path = pcall(function()
+		local p = PathfindingService:CreatePath({
+			AgentRadius = 2, AgentHeight = 5, AgentCanJump = true,
+			AgentJumpHeight = 9, AgentMaxSlope = 35,
+		})
+		p:ComputeAsync(me.Position, destination)
+		return p
+	end)
+	local arrived = false
+	if pathOk and path and path.Status == Enum.PathStatus.Success then
+		local waypoints = path:GetWaypoints()
+		arrived = #waypoints > 0
+		for i = 2, #waypoints do
+			local waypoint = waypoints[i]
+			if waypoint.Action == Enum.PathWaypointAction.Jump then
+				h:ChangeState(Enum.HumanoidStateType.Jumping)
+			end
+			local current = hrp()
+			local distance = current and (waypoint.Position - current.Position).Magnitude or 0
+			local timeout = math.clamp(distance / math.max(h.WalkSpeed, 12) + 4, 5, 12)
+			if not moveStep(waypoint.Position, timeout) then arrived = false break end
+		end
+	else
+		arrived = false
+	end
+	-- Fallback đi thẳng bằng Humanoid:MoveTo nếu path không có hoặc bị chặn giữa đường.
+	local current = hrp()
+	if not arrived and current then
+		local distance = (destination - current.Position).Magnitude
+		arrived = moveStep(destination, math.clamp(distance / math.max(h.WalkSpeed, 12) + 6, 8, 30))
+	end
+	current = hrp()
+	return allowed() and current ~= nil and (current.Position - destination).Magnitude <= 10
+end
+
 -- Đến gần NPC của quest trước, chỉ gửi StartQuest sau khi đã xác nhận đứng đủ gần.
 function Q.ensure(name)
 	if not (State.Quest and R.QuestRequest and name) then return end
@@ -588,6 +659,11 @@ function Q.ensure(name)
 		if Q.active.mob == name then return end
 		Q.last = string.format("đang làm quest %s (%s/%s)", tostring(Q.active.mob or "?"), tostring(Q.active.progress or 0), tostring(Q.active.need or "?"))
 		Q.nextTry = now + 3
+		return
+	end
+	if Q.loaded == 0 then
+		Q.last = "đang chờ dữ liệu QuestData"
+		Q.nextTry = now + 2
 		return
 	end
 	local e = Q.pick(name)
@@ -601,6 +677,7 @@ function Q.ensure(name)
 	task.spawn(function()
 		local tag = e.key .. "#" .. e.num
 		local res, err
+		local eventBefore = Q.lastEventAt
 		local flowOk, flowErr = pcall(function()
 			local npcPos, npcRoot, npcName = resolveQuestNpc(e)
 			if not npcPos then
@@ -619,7 +696,7 @@ function Q.ensure(name)
 			if distance > 8 then
 				Q.last = "đang đến NPC: " .. tostring(npcName)
 				Run.status = "Đến NPC nhận quest: " .. tostring(npcName)
-				local arrived = reach(npcPos)
+				local arrived = walkToQuestNpc(npcPos, false)
 				if not arrived then
 					Q.last = "không tới được NPC: " .. tostring(npcName)
 					Q.nextTry = os.clock() + 12
@@ -660,14 +737,22 @@ function Q.ensure(name)
 			Q.last = "lỗi luồng quest: " .. tostring(flowErr)
 			Q.nextTry = os.clock() + 15
 		elseif res == "Accepted" then
-			Q.last = "server trả Accepted; đang chờ QuestEvent xác nhận " .. tag
-			Q.nextTry = os.clock() + 15
-			task.delay(3, function()
-				if not Alive then return end
-				if Q.active and Q.active.mob == name then return end
-				Q.last = "chưa có QuestEvent xác nhận " .. tag .. "; nhiệm vụ chưa được xác minh"
-				Q.nextTry = math.max(Q.nextTry, os.clock() + 10)
-			end)
+			local confirmed = false
+			local deadline = os.clock() + 5
+			while Alive and State.Farm and os.clock() < deadline do
+				if Q.lastEventAt > eventBefore and Q.active and Q.active.mob == name then
+					confirmed = true
+					break
+				end
+				task.wait(0.1)
+			end
+			if confirmed then
+				Q.last = string.format("đã xác nhận: %s %s/%s", name, tostring(Q.active.progress or 0), tostring(Q.active.need or "?"))
+				Q.nextTry = os.clock() + 3
+			else
+				Q.last = "server trả Accepted nhưng chưa có QuestEvent cho " .. tag .. "; chưa xác nhận nhiệm vụ"
+				Q.nextTry = os.clock() + 8
+			end
 		elseif res == "LevelTooLow" then
 			Q.last = "cấp chưa đủ cho " .. tag
 			Q.nextTry = os.clock() + 30
@@ -1041,10 +1126,7 @@ local function bringMobs(target, name, anchor)
 	local targetRoot = rootOf(target)
 	if not targetRoot then return end
 	local point, moved, now = anchor or targetRoot.Position, 0, os.clock()
-	if not isnetworkowner then
-		st.notOwned = 1
-		return
-	end
+	local ownerCheck = type(isnetworkowner) == "function" and isnetworkowner or nil
 	local function pull(model, root, offset)
 		if not (model and model.Parent and root and root.Parent and alive(model)) then return false end
 		local destination = point + offset
@@ -1052,7 +1134,9 @@ local function bringMobs(target, name, anchor)
 			st.held = st.held + 1
 			return true
 		end
-		local checkOk, owned = pcall(isnetworkowner, root)
+		-- Chỉ dịch chuyển NPC khi client thực sự có network ownership.
+		if not ownerCheck then return false end
+		local checkOk, owned = pcall(ownerCheck, root)
 		if not checkOk or owned ~= true then return false end
 		local moveOk = pcall(function()
 			root.AssemblyLinearVelocity = Vector3.zero
@@ -1072,10 +1156,10 @@ local function bringMobs(target, name, anchor)
 				st.notOwned = st.notOwned + 1
 			else
 				local distance = (root.Position - point).Magnitude
-				if (bringBad[model] or 0) >= now then
-					st.notOwned = st.notOwned + 1
-				elseif distance > Config.BringRadius then
+				if distance > Config.BringRadius then
 					st.far = st.far + 1
+				elseif (bringBad[model] or 0) >= now then
+					st.notOwned = st.notOwned + 1
 				else
 					list[#list + 1] = {m = model, r = root, d = distance}
 				end
@@ -1086,7 +1170,6 @@ local function bringMobs(target, name, anchor)
 	for i = 1, math.min(#list, Config.BringMax) do
 		local entry = list[i]
 		if not pull(entry.m, entry.r, slotOffset(entry.m)) then
-			bringBad[entry.m] = now + 5
 			st.notOwned = st.notOwned + 1
 		end
 	end
@@ -1217,6 +1300,22 @@ local function packMob(filter)
 	return best
 end
 
+local function packCenter(target, name)
+	local targetRoot = rootOf(target)
+	if not targetRoot then return nil end
+	local origin, sum, count = targetRoot.Position, targetRoot.Position, 1
+	for model in pairs(mobs) do
+		if model ~= target and model.Name == name and alive(model) then
+			local root = rootOf(model)
+			if root and (root.Position - origin).Magnitude <= PACK_RADIUS then
+				sum = sum + root.Position
+				count = count + 1
+			end
+		end
+	end
+	return sum / count
+end
+
 local function chooseTarget()
 	if Config.Mode == "Around" then
 		local lv = myLevel() + Config.LevelMargin
@@ -1299,8 +1398,9 @@ local function farmStep()
 		standDir = Vector3.new(me.Position.X - er.Position.X, 0, me.Position.Z - er.Position.Z)
 	end
 	standDir = standDir.Magnitude > 0.1 and standDir.Unit or Vector3.new(0, 0, 1)
+	local anchor = packCenter(mob, name) or er.Position
 	local function place()
-		local base = er.Position
+		local base = anchor
 		return CFrame.lookAt(base + standDir * Run.reach + Vector3.new(0, Config.FarmHeight, 0), base)
 	end
 	local dist = (er.Position - me.Position).Magnitude
@@ -1329,7 +1429,6 @@ local function farmStep()
 	setTargetHighlight(mob)
 	local rev, probing = Run.rev, false   -- Run.rev đổi (bật/tắt/chỉnh trong menu) => thoát vòng đánh, chọn lại ngay
 	if Run.reach > Config.FarmDist then Run.reach = Config.FarmDist end
-	local anchor = er.Position   -- điểm tụ: đứng yên, chỉ dời khi mục tiêu bị kéo đi xa > 10 studs
 	local t0 = os.clock()
 	local lastBring, lastHp, lastHit, lastAdj = 0, eh and eh.Health or 0, t0, t0
 	local myHp, lastHurt, resumeAt = h.Health, 0, 0
@@ -1350,12 +1449,19 @@ local function farmStep()
 		end
 		if now >= resumeAt then
 			me.AssemblyLinearVelocity = Vector3.zero
-			me.CFrame = place()
+			local desired = place()
+			local offset = (desired.Position - me.Position).Magnitude
+			if offset > 0.15 then
+				me.CFrame = me.CFrame:Lerp(desired, math.clamp(0.38 + offset * 0.012, 0.38, 0.78))
+			else
+				me.CFrame = desired
+			end
 		end
 
-		if State.Bring and now - lastBring > 0.20 then
+		if State.Bring and now - lastBring > 0.35 then
 			lastBring = now
-			if (er.Position - anchor).Magnitude > 10 then anchor = er.Position end
+			local centre = packCenter(mob, name)
+			if centre and (centre - anchor).Magnitude > 3 then anchor = centre end
 			bringMobs(mob, name, anchor)
 		end
 		if eh then
@@ -1539,6 +1645,42 @@ bind(lp.Idled, function()
 	if not ok then Run.lastFail = "AFK event unavailable: " .. tostring(err) end
 end)
 
+-- ===== Âm thanh chiến đấu =====
+local mutedCombatVolumes = setmetatable({}, {__mode = "k"})
+local function restoreCombatVolumes()
+	for sound, volume in pairs(mutedCombatVolumes) do
+		if sound.Parent then pcall(function() sound.Volume = volume end) end
+		mutedCombatVolumes[sound] = nil
+	end
+end
+local function scanCombatSounds()
+	if not State.QuietCombat then
+		restoreCombatVolumes()
+		return
+	end
+	local c = char()
+	if not c then return end
+	for _, obj in ipairs(c:GetDescendants()) do
+		if obj:IsA("Sound") then
+			local tool = obj:FindFirstAncestorOfClass("Tool")
+			local label = (obj.Name .. " " .. (obj.Parent and obj.Parent.Name or "")):lower()
+			local combatNamed = label:find("hit", 1, true) or label:find("swing", 1, true)
+				or label:find("punch", 1, true) or label:find("attack", 1, true)
+				or label:find("combat", 1, true) or label:find("m1", 1, true)
+			if (tool and tool.Parent == c) or combatNamed then
+				if mutedCombatVolumes[obj] == nil then mutedCombatVolumes[obj] = obj.Volume end
+				if obj.Volume ~= 0 then obj.Volume = 0 end
+			end
+		end
+	end
+end
+task.spawn(function()
+	while Alive do
+		pcall(scanCombatSounds)
+		task.wait(0.4)
+	end
+end)
+
 -- ===== ESP =====
 local esp = {}
 local function espClear(m)
@@ -1581,6 +1723,88 @@ task.spawn(function()
 		elseif not State.ESP then
 			for m in pairs(esp) do espClear(m) end
 		end
+	end
+end)
+
+-- ===== Fruit ESP =====
+local fruitEsp = {}
+local function fruitObject(inst)
+	if not (inst:IsA("Model") or inst:IsA("Tool") or inst:IsA("BasePart")) then return nil end
+	local current = inst
+	local name = current.Name:lower()
+	local tagged = current:GetAttribute("IsFruit") == true or current:GetAttribute("FruitName") ~= nil
+	local inFruitFolder = false
+	local parent = current.Parent
+	while parent and parent ~= workspace do
+		if parent.Name:lower():find("fruit", 1, true) then inFruitFolder = true break end
+		parent = parent.Parent
+	end
+	if not (tagged or name:find("fruit", 1, true) or inFruitFolder) then return nil end
+	if inst:IsA("BasePart") then
+		local model = inst:FindFirstAncestorOfClass("Model")
+		if model and (model:GetAttribute("IsFruit") == true or model.Name:lower():find("fruit", 1, true)) then
+			current = model
+		end
+	end
+	return current
+end
+local function fruitRoot(inst)
+	if inst:IsA("BasePart") then return inst end
+	if inst:IsA("Model") then return rootOf(inst) end
+	if inst:IsA("Tool") then
+		return inst:FindFirstChild("Handle", true) or inst:FindFirstChildWhichIsA("BasePart", true)
+	end
+	return nil
+end
+local function clearFruitESP(inst)
+	local entry = fruitEsp[inst]
+	if entry then
+		pcall(function() entry.gui:Destroy() end)
+		fruitEsp[inst] = nil
+	end
+end
+local function refreshFruitESP()
+	local keep, count = {}, 0
+	local me = State.FruitESP and hrp()
+	if me then
+		for _, inst in ipairs(workspace:GetDescendants()) do
+			local node = fruitObject(inst)
+			if node and node.Parent and not keep[node] then
+				local root = fruitRoot(node)
+				if root then
+					local distance = (root.Position - me.Position).Magnitude
+					if distance <= Config.EspRange then
+						keep[node] = true
+						count = count + 1
+						local entry = fruitEsp[node]
+						if not entry then
+							local gui = mk("BillboardGui", {Name = "FrostFruitESP", Size = UDim2.fromOffset(170, 30), AlwaysOnTop = true, StudsOffset = Vector3.new(0, 2.8, 0), Adornee = root}, node)
+							local label = mk("TextLabel", {BackgroundColor3 = C.dark, BackgroundTransparency = 0.18, Size = UDim2.fromScale(1, 1), TextColor3 = Color3.fromRGB(255, 224, 147), TextStrokeTransparency = 0.65, Font = Enum.Font.GothamBold, TextSize = 12, TextWrapped = false}, gui)
+							round(label, 7)
+							entry = {gui = gui, label = label}
+							fruitEsp[node] = entry
+						end
+						entry.gui.Adornee = root
+						entry.label.Text = string.format("FRUIT  %s  •  %dm", node.Name, math.floor(distance))
+					end
+				end
+			end
+		end
+	end
+	for inst in pairs(fruitEsp) do
+		if not keep[inst] then clearFruitESP(inst) end
+	end
+	Run.fruitCount = count
+end
+task.spawn(function()
+	while Alive do
+		if State.FruitESP then
+			pcall(refreshFruitESP)
+		else
+			for inst in pairs(fruitEsp) do clearFruitESP(inst) end
+			Run.fruitCount = 0
+		end
+		task.wait(1)
 	end
 end)
 
