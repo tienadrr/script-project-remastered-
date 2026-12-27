@@ -1,7 +1,8 @@
 --[[
   Frost Farm | Project Remastered (PlaceId 75616037906915)
-  Dữ liệu từ pr_dump.txt, pr_dump2.txt, pr_dump3.txt. CHƯA CHẠY THỬ trong game (chỉ mới kiểm cú pháp và chạy thử logic trong môi trường giả).
+  Dữ liệu từ pr_dump.txt, pr_dump2.txt, pr_dump3.txt và dump_1798330795_live.txt. CHƯA CHẠY THỬ trong game (chỉ mới kiểm cú pháp và chạy thử logic trong môi trường giả).
   Bản này: đứng xa quái + tự canh tầm đánh, tự né khi máu thấp (tìm nút "Né" trên màn hình), gom quái có số liệu + quét điểm spawn, menu mới.
+  Quest: tự nhận đúng quest theo quái đang farm (đọc bảng QuestData của game, gửi StartQuest {Number, Table} đúng như dump), tự nhận lại khi QuestEvent báo Complete.
   RightShift hoặc bấm vào viên thuốc có avatar để mở/thu menu. Chạy lại sẽ tự gỡ bản cũ.
 ]]
 
@@ -198,6 +199,91 @@ local function mobLevel(m)
 	return nil
 end
 
+-- ===== Quest (dữ liệu thật từ dump) =====
+-- Dump: QuestRequest:InvokeServer("StartQuest", {Number = số thứ tự trong danh sách quest, Table = tên bảng quest}) trả "Accepted" hoặc "LevelTooLow".
+-- QuestEvent gửi "Start" / "Update" / "Complete" / "Abandon"; "Complete" tự đến khi đủ số quái (dump không có lệnh trả quest riêng).
+-- Bảng quest (LevelReq, Task = {tên quái = số lượng}) đọc từ ReplicatedStorage.QuestData và Modules.Quests của chính game, không chép tay.
+local Q = {byMob = {}, active = nil, nextTry = 0, busy = false, last = "chưa gửi", lastAbandon = -100, lastName = nil, loaded = 0}
+-- Toạ độ NPC có trong dump (ctx npc=...@3m lúc StartQuest). Chỉ dùng để thử lại khi server không trả "Accepted"; CHƯA BIẾT server có kiểm tra khoảng cách hay không.
+Q.npc = {BanditQuest1 = Vector3.new(1059, 17, 1550), MarineQuest = Vector3.new(-2709, 23, 2105),
+	JungleQuest = Vector3.new(-1598, 36, 153), BuggyQuest1 = Vector3.new(-1141, 4, 3832)}
+
+function Q.load()
+	local function absorb(tbl)
+		if type(tbl) ~= "table" then return end
+		for key, list in pairs(tbl) do
+			if type(key) == "string" and type(list) == "table" then
+				for i, q in ipairs(list) do
+					-- bỏ quest đặc biệt có hàm điều kiện (Swan's Raid...): cần điều kiện riêng, không tự nhận được
+					if type(q) == "table" and type(q.Task) == "table" and type(q.LevelReq) == "number" and not q.MeetsRequirements and not q.OnComplete then
+						for mob, need in pairs(q.Task) do
+							if type(mob) == "string" and type(need) == "number" then
+								local l = Q.byMob[mob]
+								if not l then
+									l = {}
+									Q.byMob[mob] = l
+								end
+								local dup = false
+								for _, e in ipairs(l) do
+									if e.key == key and e.num == i then dup = true end
+								end
+								if not dup then l[#l + 1] = {key = key, num = i, req = q.LevelReq, need = need, name = q.Name} end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	local function take(inst)
+		if inst and inst:IsA("ModuleScript") then
+			local ok, v = pcall(require, inst)
+			if ok then absorb(v) end
+		end
+	end
+	take(RS:FindFirstChild("QuestData"))
+	local mods = RS:FindFirstChild("Modules")
+	take(mods and mods:FindFirstChild("Quests"))
+	local n = 0
+	for _ in pairs(Q.byMob) do n = n + 1 end
+	Q.loaded = n
+end
+pcall(Q.load)
+
+-- quest tốt nhất cho một loại quái ở cấp hiện tại: LevelReq cao nhất mà vẫn <= cấp
+function Q.pick(mob)
+	local l = Q.byMob[mob]
+	if not l then return nil end
+	local lv, best = myLevel(), nil
+	for _, e in ipairs(l) do
+		if e.req <= lv and (not best or e.req > best.req) then best = e end
+	end
+	return best
+end
+
+local qEvent = Remotes:FindFirstChild("QuestEvent")
+if qEvent and qEvent:IsA("RemoteEvent") then
+	bind(qEvent.OnClientEvent, function(kind, data)
+		if kind == "Start" and type(data) == "table" then
+			Q.active = {mob = data.Mob, need = data.Need, progress = data.Progress or 0}
+		elseif kind == "Update" and type(data) == "table" then
+			if Q.active and Q.active.mob == data.Mob then
+				Q.active.progress = data.Progress or Q.active.progress
+			else
+				Q.active = {mob = data.Mob, need = data.Need, progress = data.Progress or 0}
+			end
+		elseif kind == "Complete" or kind == "Abandon" then
+			Q.active = nil
+			Q.nextTry = 0
+			if kind == "Complete" and Q.lastName and State.Farm and State.Quest then
+				task.defer(function()
+					if Q.ensure then Q.ensure(Q.lastName) end
+				end)
+			end
+		end
+	end)
+end
+
 -- Bộ nhớ quái từng thấy: không phụ thuộc quái đang được stream, dùng để tự qua đảo khi đủ level
 local Known, Unreach, blacklist, bringBad = {}, {}, {}, {}
 local function learnMob(m, fromUnloaded)
@@ -246,14 +332,19 @@ local function pickType()
 	if Config.Mode == "Manual" then return Config.TargetName end
 	if Config.Mode == "Boss" then return Config.BossName end
 	local lv, now = myLevel() + Config.LevelMargin, os.clock()
-	local best, bestLv, lowest, lowestLv
-	for name, k in pairs(Known) do
-		if not k.boss and k.level and (Unreach[name] or 0) < now then
-			if k.level <= lv and (not bestLv or k.level > bestLv) then best, bestLv = name, k.level end
-			if not lowestLv or k.level < lowestLv then lowest, lowestLv = name, k.level end
+	local function scan(needQuest)
+		local best, bestLv, lowest, lowestLv
+		for name, k in pairs(Known) do
+			if not k.boss and k.level and (Unreach[name] or 0) < now and (not needQuest or Q.pick(name)) then
+				if k.level <= lv and (not bestLv or k.level > bestLv) then best, bestLv = name, k.level end
+				if not lowestLv or k.level < lowestLv then lowest, lowestLv = name, k.level end
+			end
 		end
+		return best or lowest
 	end
-	return best or lowest
+	-- bật Quest: ưu tiên loại quái có quest nhận được ở cấp hiện tại, không có thì dùng cách chọn cũ
+	if State.Quest then return scan(true) or scan(false) end
+	return scan(false)
 end
 
 local function nearestMob(filter)
@@ -348,6 +439,55 @@ local function reach(pos)
 	Run.lastFail = string.format("TP thất bại, cách đích %d studs | zone=%s | khoá=%s", me and math.floor((me.Position - pos).Magnitude) or -1,
 		tostring(lp:GetAttribute("CurrentZone")), tostring(lp:GetAttribute("ZoneLocked")))
 	return false
+end
+
+-- Nhận quest cho loại quái đang farm. Có cooldown nên gọi mỗi vòng farm cũng không sao.
+function Q.ensure(name)
+	if not (State.Quest and R.QuestRequest and name) then return end
+	Q.lastName = name
+	local now = os.clock()
+	if Q.busy or now < Q.nextTry then return end
+	if Q.active and Q.active.mob == name then return end
+	local e = Q.pick(name)
+	if not e then
+		Q.last = "không có quest cho " .. tostring(name) .. " ở cấp " .. myLevel()
+		Q.nextTry = now + 8
+		return
+	end
+	Q.busy, Q.nextTry = true, now + 3
+	task.spawn(function()
+		local tag = e.key .. "#" .. e.num
+		local function start()
+			local ok, res = pcall(function() return R.QuestRequest:InvokeServer("StartQuest", {Number = e.num, Table = e.key}) end)
+			if ok then return res end
+			return nil, tostring(res)
+		end
+		local res, err = start()
+		-- trả về lạ (không phải Accepted / LevelTooLow): có thể đang giữ quest khác, bỏ quest cũ rồi nhận lại một lần
+		if res ~= nil and res ~= "Accepted" and res ~= "LevelTooLow" and os.clock() - Q.lastAbandon > 6 then
+			Q.lastAbandon = os.clock()
+			pcall(function() R.QuestRequest:InvokeServer("AbandonQuest") end)
+			task.wait(0.4)
+			res, err = start()
+		end
+		-- vẫn không nhận được: thử lại sát NPC (chỉ 4 NPC có toạ độ trong dump)
+		local npc = Q.npc[e.key]
+		if res ~= nil and res ~= "Accepted" and res ~= "LevelTooLow" and npc and State.Farm then
+			reach(npc + Vector3.new(0, 4, 3))
+			task.wait(0.3)
+			res, err = start()
+		end
+		if res == "Accepted" then
+			Q.last = "Đã nhận " .. tag .. " (" .. name .. ")"
+		elseif res == "LevelTooLow" then
+			Q.last = "Cấp chưa đủ cho " .. tag
+			Q.nextTry = os.clock() + 30
+		else
+			Q.last = "StartQuest " .. tag .. " trả về " .. tostring(res) .. (err and (" | lỗi: " .. err) or "")
+			Q.nextTry = os.clock() + 8
+		end
+		Q.busy = false
+	end)
 end
 
 -- ===== Chiến đấu =====
@@ -477,6 +617,9 @@ local function defaultZ(tool, dir)
 	local r = tool:FindFirstChild("Remote")
 	if not (r and R.SkillState) then return end
 	R.SkillState:FireServer("HoldStart", "Z", 0)
+	-- gói mở đầu theo dump (Flame-Flame): "Z", true, hướng, vị trí nhân vật; rồi mới tới các gói "update"
+	local me = hrp()
+	if me then r:FireServer("Z", true, dir, me.Position) end
 	r:FireServer("Z", "update", dir)
 	task.wait(Config.SkillHold)
 	R.SkillState:FireServer("ActionStart", "Z", 0.5)
@@ -776,12 +919,12 @@ local function safeWait()
 	end
 end
 
+-- giữ tên cũ vì file giao diện có thể gọi: nhận quest ngay cho loại quái đang farm (hoặc loại sẽ được chọn)
 local function sendQuest()
-	if not (State.Quest and Learned and R.QuestRequest) then return end
-	task.spawn(function()
-		local ok = pcall(function() return R.QuestRequest:InvokeServer("StartQuest", Learned) end)
-		Run.pendingToast = ok and "Đã gửi lại quest" or "Gửi quest lỗi"
-	end)
+	if not (State.Quest and R.QuestRequest) then return end
+	Q.nextTry = 0
+	local name = currentType or pickType()
+	if name then Q.ensure(name) end
 end
 
 -- Đi tới điểm spawn đã biết của loại quái (kể cả khi quái chưa được stream), rồi đợi quái hiện ra
@@ -964,10 +1107,8 @@ local function farmStep()
 		end
 		return
 	end
-	if name ~= currentType then
-		currentType = name
-		sendQuest()
-	end
+	if name ~= currentType then currentType = name end
+	if State.Quest then Q.ensure(name) end   -- có cooldown trong Q.ensure; tự nhận lại khi QuestEvent báo Complete / Abandon
 	if State.Bring and State.Sweep and sweepForMobs(name, mob) then return end   -- đã dịch chuyển: chọn lại mục tiêu ở vòng sau
 
 	local er, eh = rootOf(mob), mob:FindFirstChildOfClass("Humanoid")
@@ -1383,10 +1524,12 @@ local function diagText()
 	end
 	local unl = workspace:FindFirstChild("Unloaded")
 	local b = Run.bring
+	local qa = Q.active and string.format("%s %s/%s", tostring(Q.active.mob), tostring(Q.active.progress), tostring(Q.active.need)) or "không"
 	return table.concat({
 		string.format("Cấp %d | chế độ %s | chọn: %s (Lv %s)", myLevel(), Config.Mode, tostring(name), tostring(k and k.level)),
 		string.format("Quái loại này: %d đang tải, %d còn sống, %d điểm spawn nhớ", loaded, aliveN, k and #k.spots or 0),
 		"Đang bỏ qua: " .. (#un > 0 and table.concat(un, ", ") or "không"),
+		string.format("Quest: %s | đang làm: %s | bảng quest nạp %d loại quái", Q.last, qa, Q.loaded),
 		string.format("TP thất bại liên tiếp: %d | lần cuối: %s", Run.tpFails, Run.lastFail),
 		string.format("Zone=%s Lock=%s CanSet=%s Sea=%s", tostring(lp:GetAttribute("CurrentZone")), tostring(lp:GetAttribute("ZoneLocked")), tostring(lp:GetAttribute("CanSetZone")), tostring(lp:GetAttribute("SeaLoading"))),
 		string.format("Streaming=%s | Unloaded=%s | isnetworkowner=%s", tostring(workspace.StreamingEnabled), tostring(unl and #unl:GetChildren() or "không có"), tostring(isnetworkowner ~= nil)),
@@ -1399,4 +1542,3 @@ local function diagText()
 		"Nước: " .. Run.waterInfo,
 	}, "\n")
 end
-
