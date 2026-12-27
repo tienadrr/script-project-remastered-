@@ -1,4 +1,4 @@
--- Frost Farm UI EXT v3 (Aurora): thẻ thống kê, tab gọn gàng, Việt hoá, avatar, kỹ năng, cộng điểm, xuất dữ liệu game.
+-- Frost Farm UI EXT v4 (Aurora): thẻ thống kê, tab gọn gàng, Việt hoá, avatar, kỹ năng, cộng điểm, bảo vệ, xuất dữ liệu game.
 -- Chạy trong phạm vi hàm UI. CHƯA CHẠY THỬ trong game. Mỗi tab dựng trong pcall riêng: lỗi tab nào in cảnh báo tab đó.
 local function safe(label, fn)
 	local ok, err = pcall(fn)
@@ -36,7 +36,8 @@ local function statRow(p, caps)
 	return vals
 end
 
-local farmBox, espBox, shopBox, dataBox, statsBox, rowA, rowB
+local farmBox, espBox, shopBox, dataBox, statsBox, guardBox, rowA, rowB, farmToggle
+local lastFarmUi = nil
 
 -- ===== Tab Cày Quái =====
 safe("tab Cày Quái", function()
@@ -46,7 +47,7 @@ safe("tab Cày Quái", function()
 	rowB = statRow(pFarm, {"Nhiệm vụ xong", "Thời gian cày", "Đòn trúng"})
 	farmBox = infoBox(pFarm, 70)
 	section(pFarm, "TỰ ĐỘNG CÀY")
-	toggle(pFarm, "Tự động cày quái", function() return State.Farm end, function(v)
+	farmToggle = toggle(pFarm, "Tự động cày quái", function() return State.Farm end, function(v)
 		State.Farm = v
 		if v then currentType = nil else setStatus("Tắt") end
 	end, "Tự chọn quái theo cấp, đủ cấp thì tự qua đảo")
@@ -105,6 +106,11 @@ safe("tab Cày Quái", function()
 		Run.pace = 1
 	end, "Bỏ qua thời gian hồi game báo, đánh đúng nhịp bên dưới")
 	slider(pFarm, "Nhịp đòn", 0.05, 0.5, 0.01, function() return Config.HitGap end, function(v) Config.HitGap = v end, "%.2f giây")
+	toggle(pFarm, "Tự dò nhịp, lùi khi server từ chối", function() return State.AutoCal end, function(v)
+		State.AutoCal = v
+		if Run.cal then Run.cal.gap = nil end
+	end, "Bắt đầu ở nhịp đòn, trúng tụt thì tự giãn ra, trúng đều thì thử nhanh lại")
+	slider(pFarm, "Dao động nhịp ngẫu nhiên", 0, 0.3, 0.01, function() return Config.Jitter end, function(v) Config.Jitter = v end, pct)
 	toggle(pFarm, "Tự giãn nhịp khi trượt nhiều", function() return State.PaceAdapt end, function(v)
 		State.PaceAdapt = v
 		Run.pace = 1
@@ -325,7 +331,20 @@ safe("tab Cài Đặt", function()
 	end, "x%.2f")
 	toggle(pMisc, "Tuyết rơi trên menu", function() return State.Snow end, function(v) State.Snow = v end)
 	section(pMisc, "BẢO VỆ")
-	toggle(pMisc, "Chặn lệnh Kick từ client", function() return State.AntiKick end, function(v) State.AntiKick = v end, "Server kick thì không chặn được")
+	guardBox = infoBox(pMisc, 64)
+	toggle(pMisc, "Chống văng nhiều lớp", function() return State.AntiKick end, function(v) State.AntiKick = v end, "Chặn Kick và Shutdown do script game gọi; Kick từ server thì không chặn được")
+	toggle(pMisc, "Tự vào lại khi bị ngắt kết nối", function() return State.AutoRejoin end, function(v) State.AutoRejoin = v end, "Vào lại, nạp lại script và tự bật cày; tối đa 3 lần mỗi 10 phút")
+	toggle(pMisc, "Chặn remote nghi vấn (đoán theo tên)", function() return State.BlockReports end, function(v) State.BlockReports = v end, "Mặc định tắt: xem nhật ký trước khi bật, có thể chặn nhầm remote thường")
+	button(pMisc, "Sao chép nhật ký bảo vệ", function()
+		local g = Run.guard
+		if not g then toast("Thiếu phần mở rộng bảo vệ") return end
+		if setclipboard then
+			pcall(setclipboard, #g.log > 0 and table.concat(g.log, "\n") or "Chưa có sự kiện")
+			toast("Đã sao chép nhật ký bảo vệ")
+		else
+			toast("Executor không có setclipboard, nhật ký nằm trong CayTuyet_baove.log")
+		end
+	end)
 	section(pMisc, "DỮ LIỆU GAME")
 	dataBox = infoBox(pMisc, 40)
 	button(pMisc, "Xuất dữ liệu game (module, remote, NPC)", function()
@@ -414,6 +433,10 @@ task.spawn(function()
 	while Alive do
 		task.wait(0.3)
 		pcall(function()
+			if farmToggle and lastFarmUi ~= State.Farm then   -- đồng bộ công tắc khi trạng thái đổi từ bên ngoài (tự bật sau khi vào lại)
+				lastFarmUi = State.Farm
+				farmToggle.refresh(true)
+			end
 			if not win.Visible then return end
 			if rowA then
 				local perHour = (Run.farmSecs or 0) > 0 and math.floor(Run.kills / Run.farmSecs * 3600) or 0
@@ -427,10 +450,12 @@ task.spawn(function()
 			if farmBox and farmBox.Parent then
 				local b = Run.bring
 				local f = Run.fly
+				local cal = Run.cal
 				local status = (string.gsub(Run.status, "Lv", "Cấp"))
-				farmBox.Text = string.format("%s\nNhiệm vụ: %s\nBay %d studs/giây  |  Nhịp đòn %.2fs  |  DPS %d\nGom quái: %d/%d con  |  không có quyền: %d",
+				farmBox.Text = string.format("%s\nNhiệm vụ: %s\nBay %d studs/giây  |  Nhịp đòn %.2fs  |  DPS %d\nDò nhịp: %s\nGom quái: %d/%d con  |  không có quyền: %d",
 					status, Q.last,
 					math.floor(math.clamp(Config.FlySpeed * (f and f.scale or 1), 120, 1000)), Run.attackGap or Config.HitGap, math.floor(currentDps()),
+					cal and cal.note or "chưa bật",
 					b.moved + b.held, b.cand, b.notOwned)
 			end
 			if statsBox and statsBox.Parent then
@@ -442,6 +467,14 @@ task.spawn(function()
 				else
 					statsBox.Text = "Chưa đọc được chỉ số từ server"
 				end
+			end
+			if guardBox and guardBox.Parent and Run.guard then
+				local g = Run.guard
+				local names = {}
+				for nm, n in pairs(g.suspects) do names[#names + 1] = nm .. " x" .. n end
+				table.sort(names)
+				guardBox.Text = string.format("Đã chặn %d lệnh  |  Ngắt kết nối %d lần  |  Vào lại 10 phút qua: %d/3\nSự kiện gần nhất: %s\nRemote nghi vấn: %s",
+					g.blocked, g.disconnects, #g.rejoins, g.last, #names > 0 and table.concat(names, ", ", 1, math.min(#names, 4)) or "chưa thấy")
 			end
 			if espBox and espBox.Parent and Run.esp then
 				local c = Run.esp.count
