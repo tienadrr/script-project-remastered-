@@ -296,495 +296,57 @@ closeBtn.MouseButton1Click:Connect(function() showWin(false) end)
 end
 
 -- ===== Tuyết vật lý (bản mẫu của bạn): chỉ nằm ở thanh trái, dưới chữ; nhặt tuyết ở đáy để lăn người tuyết =====
-local snowLayer
 local function buildSnowLayer()
--- ===== Smooth Physics Snow Layer strictly inside bottom of menu =====
-snowLayer = mk("Frame", {
-	Name = "SnowLayer",
-	Size = UDim2.fromScale(1, 1),
-	BackgroundTransparency = 1,
-	ClipsDescendants = true,
-	ZIndex = 34,
-}, rail)
-
-local CELL = 8 -- smooth bin width (px) for 60fps in Roblox UI
-local COLS = math.ceil(RAIL / CELL)
-local bank = table.create(COLS, 0)
-local bankFrames = {}
-for i = 1, COLS do
-	local f = mk("Frame", {
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, (i - 1) * CELL, 1, 0),
-		Size = UDim2.fromOffset(math.min(CELL, RAIL - (i - 1) * CELL), 0),
-		BackgroundColor3 = T.snowTop,
-		BorderSizePixel = 0,
-		ZIndex = 49,
-	}, snowLayer)
-	round(f, 3)
-	mk("UIGradient", {
-		Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, T.snowTop),
-			ColorSequenceKeypoint.new(1, T.snowBot),
-		}),
-		Rotation = 90,
-	}, f)
-	bankFrames[i] = f
-end
-
--- Two-layer falling snow
-local FLAKES_COUNT = 34
-local flakes = {}
-local simT = 0
-local function resetFlake(f, randomY)
-	local far = math.random() < 0.45
-	f.x = math.random() * RAIL
-	f.y = randomY and (math.random() * H) or (-6 - math.random() * 14)
-	f.r = far and (2 + math.random() * 1.2) or (3.2 + math.random() * 1.8)
-	f.vy = far and (24 + math.random() * 16) or (42 + math.random() * 24)
-	f.amp = far and (8 + math.random() * 10) or (14 + math.random() * 16)
-	f.freq = 0.55 + math.random() * 0.9
-	f.phase = math.random() * math.pi * 2
-	f.mass = far and 0.55 or 0.95
-	f.ui.Size = UDim2.fromOffset(f.r, f.r)
-	f.ui.BackgroundTransparency = far and 0.52 or 0.22
-end
-
-for i = 1, FLAKES_COUNT do
-	local ui = mk("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		BackgroundColor3 = T.snowTop,
-		BorderSizePixel = 0,
-		ZIndex = 50,
-	}, snowLayer)
-	round(ui, 4)
-	local fl = { ui = ui }
-	resetFlake(fl, true)
-	flakes[i] = fl
-end
-
--- Snow particles pool
-local particles = {}
-local function spawnSpray(x, y, vx, count, power)
-	power = power or 1
-	for _ = 1, count do
-		if #particles >= 48 then
-			local old = table.remove(particles, 1)
-			old.ui:Destroy()
-		end
-		local sz = 2.5 + math.random() * 2.5
-		local ui = mk("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromOffset(x, y),
-			Size = UDim2.fromOffset(sz, sz),
-			BackgroundColor3 = T.snowTop,
-			BackgroundTransparency = 0.15,
-			BorderSizePixel = 0,
-			ZIndex = 54,
-		}, snowLayer)
-		round(ui, 4)
-		table.insert(particles, {
-			ui = ui,
-			x = x + (math.random() - 0.5) * 8,
-			y = y + (math.random() - 0.5) * 4,
-			vx = -vx * 0.22 + (math.random() - 0.5) * 75 * power,
-			vy = -40 - math.random() * 90 * power,
-			age = 0,
-			life = 0.4 + math.random() * 0.35,
-		})
-	end
-end
-
-local function heightAt(x)
-	local f = math.clamp(x / CELL, 0, COLS - 1.001)
-	local i = math.floor(f)
-	local t = f - i
-	return bank[i + 1] * (1 - t) + bank[i + 2] * t
-end
-
-local function deposit(x, amt)
-	local center = x / CELL + 1
-	local i0 = math.max(1, math.floor(center - 4))
-	local i1 = math.min(COLS, math.ceil(center + 4))
-	for i = i0, i1 do
-		local d = (i - center) / 2.0
-		bank[i] = math.min(28, bank[i] + amt * math.exp(-d * d) * 0.65)
-	end
-end
-
--- Angle-of-repose relaxation (natural avalanche drift smoothing)
-local function relaxBank()
-	local maxSlope = 1.15
-	local flow = 0.34
-	for i = 1, COLS - 1 do
-		local diff = bank[i] - bank[i + 1]
-		if diff > maxSlope then
-			local move = (diff - maxSlope) * flow
-			bank[i] = bank[i] - (move)
-			bank[i + 1] = bank[i + 1] + (move)
-		elseif diff < -maxSlope then
-			local move = (-diff - maxSlope) * flow
-			bank[i] = bank[i] + (move)
-			bank[i + 1] = bank[i + 1] - (move)
-		end
-	end
-	bank[1] = bank[1] * (0.996)
-	bank[COLS] = bank[COLS] * (0.996)
-end
-
-local function scoopPath(x1, x2, radius)
-	local mn, mx = math.min(x1, x2), math.max(x1, x2)
-	local i0 = math.max(1, math.floor((mn - radius) / CELL) + 1)
-	local i1 = math.min(COLS, math.ceil((mx + radius) / CELL) + 1)
-	local collected = 0
-	for i = i0, i1 do
-		local px = (i - 1) * CELL
-		local dist = px < mn and (mn - px) or (px > mx and (px - mx) or 0)
-		if dist <= radius and bank[i] > 0.05 then
-			local k = 1 - dist / (radius + 0.001)
-			local take = bank[i] * math.min(1, 0.72 + 0.28 * k)
-			bank[i] = bank[i] - (take)
-			if bank[i] < 0.08 then bank[i] = 0 end
-			collected = collected + (take)
-		end
-	end
-	return collected
-end
-
--- Snowmen storage
-local snowmen = {}
-local function makeBallUI(r, z)
-	local f = mk("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.fromOffset(r * 2, r * 2),
-		BackgroundColor3 = T.snowTop,
-		BorderSizePixel = 0,
-		ZIndex = z,
-	}, snowLayer)
-	round(f, math.ceil(r))
-	mk("UIGradient", {
-		Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(240, 245, 250)),
-			ColorSequenceKeypoint.new(1, T.snowBot),
-		}),
-		Rotation = 135,
-	}, f)
-	return f
-end
-
-local function buildSnowmanVisual(sm)
-	if sm.ui then sm.ui:Destroy() end
-	local root = mk("Frame", {
-		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0, sm.x, 1, -2),
-		Size = UDim2.fromOffset(30, 56),
+	local snowLayer = mk("Frame", {
+		Name = "SnowfallLayer",
+		Position = UDim2.fromScale(0, 0),
+		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
-		ZIndex = 52,
-	}, snowLayer)
-	sm.ui = root
-
-	local b1 = makeBallUI(12.5, 52)
-	b1.Position = UDim2.new(0.5, 0, 1, -11)
-	b1.Parent = root
-
-	if sm.parts >= 2 then
-		local b2 = makeBallUI(9.5, 52)
-		b2.Position = UDim2.new(0.5, 0, 1, -26)
-		b2.Parent = root
-	end
-	if sm.parts >= 3 then
-		local scarf = mk("Frame", {
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Active = false,
+		ZIndex = 35,
+	}, win)
+	local flakes, elapsed = {}, 0
+	for i = 1, 32 do
+		local size = 2 + math.random() * 2
+		local dot = mk("Frame", {
+			Name = "Snowflake" .. i,
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(0.5, 0, 1, -33),
-			Size = UDim2.fromOffset(14, 3),
-			BackgroundColor3 = T.scarf,
+			Position = UDim2.fromScale(math.random(), math.random()),
+			Size = UDim2.fromOffset(size, size),
+			BackgroundColor3 = Color3.fromRGB(239, 247, 255),
+			BackgroundTransparency = 0.28 + math.random() * 0.38,
 			BorderSizePixel = 0,
-			ZIndex = 53,
-		}, root)
-		round(scarf, 2)
-		local head = makeBallUI(7.2, 53)
-		head.Position = UDim2.new(0.5, 0, 1, -40)
-		head.Parent = root
-		for _, ex in ipairs({ -2.4, 2.4 }) do
-			local eye = mk("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, ex, 0.5, -1.2),
-				Size = UDim2.fromOffset(2, 2),
-				BackgroundColor3 = T.eye,
-				BorderSizePixel = 0,
-				ZIndex = 54,
-			}, head)
-			round(eye, 1)
-		end
-		mk("Frame", {
-			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.new(0.5, 0, 0.5, 0.8),
-			Size = UDim2.fromOffset(5, 2),
-			BackgroundColor3 = T.carrot,
-			BorderSizePixel = 0,
-			ZIndex = 54,
-		}, head)
-		local cap = mk("Frame", {
-			AnchorPoint = Vector2.new(0.5, 1),
-			Position = UDim2.new(0.5, 0, 0, 2),
-			Size = UDim2.fromOffset(12, 6),
-			BackgroundColor3 = T.scarf,
-			BorderSizePixel = 0,
-			ZIndex = 54,
-		}, head)
-		round(cap, 3)
-	end
-end
-
-local function addToSnowman(x, vx)
-	local sm
-	for _, s in ipairs(snowmen) do
-		if s.parts < 3 and math.abs(s.x - x) < 42 then sm = s; break end
-	end
-	if not sm then
-		for _, s in ipairs(snowmen) do
-			if s.parts < 3 then sm = s; break end
-		end
-	end
-	if sm and math.abs(sm.x - x) < 75 then
-		sm.parts = sm.parts + (1)
-		sm.wobble = 14 * (vx >= 0 and 1 or -1)
-		sm.wobbleV = 0
-		buildSnowmanVisual(sm)
-		spawnSpray(sm.x, H - 20 - sm.parts * 12, 0, 8, 0.8)
-	else
-		if #snowmen >= 3 then
-			local old = table.remove(snowmen, 1)
-			spawnSpray(old.x, H - 24, 0, 10, 0.9)
-			if old.ui then old.ui:Destroy() end
-		end
-		local newSm = {
-			x = math.clamp(x, 28, RAIL - 28),
-			parts = 1,
-			wobble = 12 * (vx >= 0 and 1 or -1),
-			wobbleV = 0,
-			ui = nil,
+			Active = false,
+			ZIndex = 35,
+		}, snowLayer)
+		round(dot, 3)
+		flakes[i] = {
+			ui = dot,
+			x = math.random(),
+			y = math.random(),
+			speed = 0.10 + math.random() * 0.12,
+			drift = 0.015 + math.random() * 0.025,
+			phase = math.random() * math.pi * 2,
+			frequency = 0.7 + math.random() * 1.1,
 		}
-		buildSnowmanVisual(newSm)
-		table.insert(snowmen, newSm)
-		spawnSpray(newSm.x, H - 12, 0, 7, 0.7)
 	end
-end
-
--- Interactive rolling ball
-local activeBall = nil
-local isRolling = false
-local activeInput, activeInputType = nil, nil
-local dragTX, dragTY, prevDX, prevDY, dragVx, dragVy = 0, 0, 0, 0, 0, 0
-
-local function toLocalWin(pos)
-	local s = math.max(0.01, winScale.Scale)
-	return (pos.X - win.AbsolutePosition.X) / s, (pos.Y - win.AbsolutePosition.Y) / s
-end
-
--- Transparent hit strip strictly at the bottom snow zone so upper UI stays 100% clickable
-local snowHit = mk("TextButton", {
-	Name = "SnowHitZone",
-	AnchorPoint = Vector2.new(0, 1),
-	Position = UDim2.new(0, 0, 1, 0),
-	Size = UDim2.new(1, 0, 0, 38),
-	BackgroundTransparency = 1,
-	Text = "",
-	AutoButtonColor = false,
-	ZIndex = 56,
-}, snowLayer)
-
-bind(snowHit.InputBegan, function(input)
-	if not State.Snow or activeInput then return end
-	local inputType = input.UserInputType
-	if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then return end
-	local x, y = toLocalWin(input.Position)
-
-	-- Nhấn người tuyết để làm tan thành hạt tuyết.
-	for i, sm in ipairs(snowmen) do
-		if math.abs(sm.x - x) < 20 and y >= H - 58 then
-			spawnSpray(sm.x, H - 26, 0, 16, 1.3)
-			if sm.ui then sm.ui:Destroy() end
-			table.remove(snowmen, i)
-			return
-		end
-	end
-
-	-- Một quả cầu duy nhất được điều khiển tại mỗi thời điểm.
-	if activeBall then return end
-	local m = scoopPath(x - 12, x + 12, 14)
-	if m > 0.35 then
-		local r = math.min(15, 5.2 + math.sqrt(m) * 0.72)
-		local ballUi = makeBallUI(r, 55)
-		local dimple = mk("Frame", {
-			Position = UDim2.new(0.62, 0, 0.35, 0),
-			Size = UDim2.fromOffset(math.max(2, r * 0.25), math.max(2, r * 0.25)),
-			BackgroundColor3 = Color3.fromRGB(130, 158, 186),
-			BackgroundTransparency = 0.65,
-			BorderSizePixel = 0,
-			ZIndex = 56,
-		}, ballUi)
-		round(dimple, 4)
-
-		activeBall = {
-			ui = ballUi, x = x, y = H - heightAt(x) - r,
-			vx = 0, vy = 0, angle = 0, angVel = 0,
-			mass = m, r = r, squash = 1, squashV = 0, grounded = true,
-		}
-		activeInput, activeInputType = input, inputType
-		isRolling = true
-		dragTX, dragTY, prevDX, prevDY, dragVx, dragVy = x, y, x, y, 0, 0
-		spawnSpray(x, H - heightAt(x) - 2, 0, 5, 0.7)
-	end
-end)
-
-bind(UIS.InputChanged, function(input)
-	if not isRolling or not activeBall or not activeInput then return end
-	if activeInputType == Enum.UserInputType.Touch and input ~= activeInput then return end
-	if activeInputType == Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
-	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-		local x, y = toLocalWin(input.Position)
-		dragTX = math.clamp(x, activeBall.r + 2, RAIL - activeBall.r - 2)
-		dragTY = math.clamp(y, activeBall.r + 8, H - activeBall.r)
-	end
-end)
-
-bind(UIS.InputEnded, function(input)
-	if not isRolling or not activeBall or not activeInput then return end
-	local matches = (activeInputType == Enum.UserInputType.Touch and input == activeInput)
-		or (activeInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)
-	if not matches then return end
-	isRolling = false
-	activeInput, activeInputType = nil, nil
-	activeBall.vx = math.clamp(dragVx * 0.85, -480, 480)
-	activeBall.vy = math.clamp(dragVy * 0.7, -380, 320)
-end)
-
-bind(UIS.WindowFocusReleased, function()
-	isRolling = false
-	activeInput, activeInputType = nil, nil
-	if activeBall then activeBall.vx, activeBall.vy = 0, 0 end
-end)
-
--- Physics Heartbeat (paused when collapsed or snow OFF = zero idle lag)
-bind(RunService.RenderStepped, function(rawDt)
-	if not winOpen or not State.Snow then return end
-	local dt = math.min(0.05, rawDt)
-	simT = simT + (dt)
-	local wind = math.sin(simT * 0.45) * 14
-
-	-- 1. Falling flakes
-	for i = 1, FLAKES_COUNT do
-		local f = flakes[i]
-		f.y = f.y + (f.vy * dt)
-		f.x = f.x + ((wind + math.cos(simT * f.freq + f.phase) * f.amp) * dt)
-		if f.x < -6 then f.x = f.x + (RAIL + 12) elseif f.x > RAIL + 6 then f.x = f.x - (RAIL + 12) end
-		if f.y >= H - heightAt(f.x) then
-			deposit(f.x, f.mass * 0.72)
-			resetFlake(f, false)
-		end
-		f.ui.Position = UDim2.fromOffset(f.x, f.y)
-	end
-
-	-- 2. Granular relaxation + draw smooth bank
-	relaxBank()
-	relaxBank()
-	for i = 1, COLS do
-		local h = bank[i]
-		bankFrames[i].Size = UDim2.fromOffset(math.min(CELL, RAIL - (i - 1) * CELL), math.max(0, h))
-	end
-
-	-- 3. Active snowball physics
-	if activeBall then
-		local b = activeBall
-		local prevX = b.x
-		if isRolling then
-			local targetFloor = H - heightAt(dragTX) - b.r
-			local clampedY = math.min(dragTY, targetFloor)
-			b.vx = (dragTX - b.x) * 22
-			b.vy = (clampedY - b.y) * 22
-			b.x = b.x + (b.vx * dt)
-			b.y = b.y + (b.vy * dt)
-			dragVx = dragVx * 0.55 + ((dragTX - prevDX) / math.max(dt, 0.004)) * 0.45
-			dragVy = dragVy * 0.55 + ((dragTY - prevDY) / math.max(dt, 0.004)) * 0.45
-			prevDX, prevDY = dragTX, dragTY
-			b.grounded = math.abs(b.y - targetFloor) < 8
-			b.angVel = b.vx / math.max(b.r, 4)
-		else
-			b.vy = b.vy + (860 * dt)
-			b.x = b.x + (b.vx * dt)
-			b.y = b.y + (b.vy * dt)
-			if b.x < b.r + 1 then b.x = b.r + 1; b.vx = math.abs(b.vx) * 0.55
-			elseif b.x > RAIL - b.r - 1 then b.x = RAIL - b.r - 1; b.vx = -math.abs(b.vx) * 0.55 end
-			local floorY = H - heightAt(b.x) - b.r
-			if b.y >= floorY then
-				b.y = floorY
-				if b.vy > 110 then
-					b.squash = math.max(0.74, 1 - math.min(0.26, b.vy / 1100))
-					spawnSpray(b.x, H - heightAt(b.x), b.vx, 5, 0.7)
-					b.vy = -b.vy * 0.28
-				else
-					b.vy = 0
-				end
-				b.grounded = true
-				local slope = (heightAt(b.x + 4) - heightAt(b.x - 4)) / 8
-				b.vx = (b.vx + slope * 90 * dt) * (0.08 ^ dt)
-				b.angVel = b.vx / math.max(b.r, 4)
-			else
-				b.grounded = false
-				b.angVel = b.angVel * ((0.65 ^ dt))
+	bind(RunService.RenderStepped, function(rawDt)
+		if not State.Snow or not winOpen or not win.Visible then return end
+		local dt = math.min(0.05, rawDt)
+		elapsed = elapsed + dt
+		for _, flake in ipairs(flakes) do
+			flake.y = flake.y + flake.speed * dt
+			flake.x = flake.x + math.sin(elapsed * flake.frequency + flake.phase) * flake.drift * dt
+			if flake.y > 1.04 then
+				flake.y = -0.04
+				flake.x = math.random()
 			end
-			if b.grounded and math.abs(b.vx) < 18 and math.abs(b.vy) < 10 then
-				if b.r >= 7.2 then addToSnowman(b.x, b.vx) else deposit(b.x, b.mass * 0.8) end
-				b.ui:Destroy()
-				activeBall = nil
-				activeInput, activeInputType = nil, nil
-			end
+			if flake.x < -0.03 then flake.x = 1.03 elseif flake.x > 1.03 then flake.x = -0.03 end
+			flake.ui.Position = UDim2.fromScale(flake.x, flake.y)
 		end
-
-		if activeBall then
-			b.angle = b.angle + (math.deg(b.angVel * dt))
-			b.squashV = (b.squashV + (1 - b.squash) * 180 * dt) * (0.004 ^ dt)
-			b.squash = b.squash + (b.squashV * dt)
-			if b.grounded and math.abs(b.x - prevX) > 0.4 then
-				local gained = scoopPath(prevX, b.x, math.max(10, b.r * 0.95))
-				if gained > 0.04 then
-					b.mass = b.mass + (gained)
-					b.r = math.min(15.5, 5.2 + math.sqrt(b.mass) * 0.72)
-					if math.random() < 0.45 then spawnSpray(b.x, H - heightAt(b.x) - 1, b.vx, 1, 0.5) end
-				end
-			end
-			local sx = 1 / math.sqrt(math.max(0.68, b.squash))
-			b.ui.Size = UDim2.fromOffset(b.r * 2 * sx, b.r * 2 * b.squash)
-			b.ui.Position = UDim2.fromOffset(b.x, b.y)
-			b.ui.Rotation = b.angle
-		end
-	end
-
-	-- 4. Snowman damped wobble
-	for _, sm in ipairs(snowmen) do
-		sm.wobbleV = (sm.wobbleV + (-sm.wobble * 90) * dt) * (0.06 ^ dt)
-		sm.wobble = sm.wobble + (sm.wobbleV * dt)
-		if sm.ui then sm.ui.Rotation = sm.wobble end
-	end
-
-	-- 5. Spray particles
-	for i = #particles, 1, -1 do
-		local p = particles[i]
-		p.age = p.age + (dt)
-		if p.age >= p.life then
-			p.ui:Destroy()
-			table.remove(particles, i)
-		else
-			p.vy = p.vy + (420 * dt)
-			p.x = p.x + (p.vx * dt)
-			p.y = p.y + (p.vy * dt)
-			if p.y > H - 1 then p.y = H - 1; p.vy = p.vy * (-0.2); p.vx = p.vx * (0.6) end
-			p.ui.Position = UDim2.fromOffset(p.x, p.y)
-			p.ui.BackgroundTransparency = math.clamp(p.age / p.life, 0, 1)
-		end
-	end
-end)
-snowLayer.Visible = State.Snow
+	end)
 end
 buildSnowLayer()
 
@@ -1018,7 +580,7 @@ toggle(pFarm, "Tự chỉnh nhịp đánh", function() return State.AutoPace end
 	State.AutoPace = v
 	Run.pace = 1
 end, "Trúng ít thì chậm lại, trúng đều thì nhanh lên")
-slider(pFarm, "Nhịp đánh (nhỏ = nhanh)", 0.5, 1.5, 0.05, function() return Config.SpeedMul end, function(v) Config.SpeedMul = v end, "x%.2f")
+slider(pFarm, "Nhịp đánh (theo cooldown game)", 1, 1.6, 0.05, function() return Config.SpeedMul end, function(v) Config.SpeedMul = math.max(1, v) end, "x%.2f")
 
 section(pFarm, "GOM QUÁI")
 toggle(pFarm, "Gom quái", function() return State.Bring end, function(v)
@@ -1045,18 +607,6 @@ local diagInfo = infoBox(pFarm, 110)
 button(pFarm, "Chẩn đoán và copy", function()
 	Run.diag = diagText()
 	if setclipboard then pcall(setclipboard, Run.diag) end
-end)
-
--- ===== Tab Skill =====
-local pSkill = newPage("Skill")
-local skillInfo = infoBox(pSkill, 100)
-toggle(pSkill, "Dùng skill Z khi farm", function() return State.Skill.Z end, function(v) State.Skill.Z = v end, "Chuỗi lấy từ remote spy")
-toggle(pSkill, "Dùng skill X", function() return State.Skill.X end, function(v) State.Skill.X = v end, "Đủ mastery rồi dùng tay 1 lần để học")
-toggle(pSkill, "Dùng skill C", function() return State.Skill.C end, function(v) State.Skill.C = v end, "Dùng tay 1 lần để học")
-toggle(pSkill, "Dùng skill V", function() return State.Skill.V end, function(v) State.Skill.V = v end, "Dùng tay 1 lần để học")
-button(pSkill, "Xoá skill đã học", function()
-	Recorded = {}
-	toast("Đã xoá skill học được")
 end)
 
 -- ===== Tab Tele (đảo, NPC, người chơi) =====
@@ -1155,59 +705,34 @@ function rebuildTeleport()
 	end
 end
 
--- ===== Tab Khác (stats, hiệu năng, tiện ích) =====
-local pMisc = newPage("Khác")
-toggle(pMisc, "Đi trên nước", function() return State.WalkOnWater end, function(v) State.WalkOnWater = v end, "Nền vô hình dưới chân khi ở trên mặt nước")
-local statsInfoBox = infoBox(pMisc, 56)
-dropdown(pMisc, "Cộng điểm vào", function()
-	local arr = {}
-	for _, n in ipairs({"Melee", "Defense", "Sword", "Gun", "Blox Fruit"}) do arr[#arr + 1] = {label = n, value = n} end
-	return arr
-end, function() return Config.StatChoice end, function(v) Config.StatChoice = v end)
-toggle(pMisc, "Auto cộng điểm", function() return State.AutoStat end, function(v) State.AutoStat = v end, "RequestAddStat(tên, 1) như spy ghi lại")
-toggle(pMisc, "ESP quái", function() return State.ESP end, function(v) State.ESP = v end)
-toggle(pMisc, "Noclip", function() return State.Noclip end, function(v) State.Noclip = v end)
-toggle(pMisc, "Tăng tốc chạy", function() return State.Speed end, function(v) State.Speed = v end)
-slider(pMisc, "Tốc độ chạy", 16, 120, 1, function() return Config.WalkSpeed end, function(v) Config.WalkSpeed = v end)
-toggle(pMisc, "Nhảy vô hạn", function() return State.InfJump end, function(v) State.InfJump = v end)
+-- ===== Tab Cài đặt =====
+local pMisc = newPage("Cài đặt")
 section(pMisc, "HIỆU NĂNG")
 local perfT = {}
 perfT[1] = toggle(pMisc, "Tắt render 3D", function() return State.NoRender end, function(v)
 	State.NoRender = v
 	applyRender(v)
-end, "Nhẹ nhất khi treo máy, menu vẫn hiện")
+end, "Ẩn thế giới 3D, menu vẫn hiện")
 perfT[2] = toggle(pMisc, "Giảm đồ họa", function() return State.LowGfx end, function(v)
 	State.LowGfx = v
 	setLowGfx(v)
-end, "Tắt hạt, bóng, hậu kỳ")
-perfT[3] = toggle(pMisc, "Xoá hiệu ứng đòn / số sát thương", function() return State.HideFx end, function(v)
+end, "Giảm hạt, bóng và hậu kỳ")
+perfT[3] = toggle(pMisc, "Ẩn hiệu ứng đòn / số sát thương", function() return State.HideFx end, function(v)
 	State.HideFx = v
 	if v then sweepSpam() end
 end)
-slider(pMisc, "Giới hạn FPS (0 = đặt về 60)", 0, 120, 5, function() return Config.FpsCap end, function(v)
+slider(pMisc, "Giới hạn FPS (0 = mặc định)", 0, 120, 5, function() return Config.FpsCap end, function(v)
 	Config.FpsCap = v
 	applyFpsCap(v)
-end)
-button(pMisc, "Chế độ AFK siêu nhẹ (bật cả ba + 20 FPS)", function()
-	State.NoRender, State.LowGfx, State.HideFx, Config.FpsCap = true, true, true, 20
-	applyRender(true)
-	setLowGfx(true)
-	sweepSpam()
-	applyFpsCap(20)
-	for _, t in ipairs(perfT) do t.refresh(true) end
 end)
 section(pMisc, "GIAO DIỆN")
 slider(pMisc, "Cỡ menu", 0.6, 1.2, 0.05, function() return Config.UIScale end, function(v)
 	Config.UIScale = v
 	applyUIScale()
 end, "x%.2f")
-toggle(pMisc, "Tuyết rơi", function() return State.Snow end, function(v)
-	State.Snow = v
-	snowLayer.Visible = v
-end, "Chỉ ở thanh trái, chạm đáy để nhặt tuyết")
 section(pMisc, "TIỆN ÍCH")
 button(pMisc, "Lưu cài đặt", function() toast(saveSettings() and "Đã lưu FrostFarm.json" or "Executor không có writefile") end)
-button(pMisc, "Nạp cài đặt", function() toast(loadSettings() and "Đã nạp, chạy lại script để thấy công tắc" or "Chưa có file") end)
+button(pMisc, "Nạp cài đặt", function() toast(loadSettings() and "Đã nạp; khởi chạy lại để áp dụng" or "Chưa có file") end)
 button(pMisc, "Vào lại server", function()
 	local ok, err = pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
 	if ok then toast("Đang yêu cầu vào lại server...") else toast("Không thể chuyển server: " .. tostring(err)) end
@@ -1216,60 +741,7 @@ button(pMisc, "Gỡ script", function()
 	if env.FrostFarmUnload then env.FrostFarmUnload() end
 end)
 
--- ===== Đi trên nước =====
--- GIẢ ĐỊNH CHƯA KIỂM CHỨNG: mặt nước là Terrain Water (Material == Water) hoặc Part không va chạm có tên chứa water/ocean (hoặc đúng là "sea").
--- Tia bắn từ trên cao xuống: khi đang bơi, gốc tia nằm trong nước nên không thấy mặt nước. Kết quả dò ghi vào Run.waterInfo (xem ở nút Chẩn đoán).
-local waterPart
-do
-local waterRay = RaycastParams.new()
-waterRay.FilterType = Enum.RaycastFilterType.Exclude
-local nextInfo = 0
-local function isWater(res)
-	if res.Material == Enum.Material.Water then return true end
-	local i = res.Instance
-	if i and i:IsA("BasePart") and not i.CanCollide then
-		local n = i.Name:lower()
-		return n == "sea" or n:find("water", 1, true) ~= nil or n:find("ocean", 1, true) ~= nil
-	end
-	return false
-end
-bind(RunService.Heartbeat, function()
-	local me = State.WalkOnWater and hrp()
-	local surfY
-	if me then
-		waterRay.FilterDescendantsInstances = {lp.Character, waterPart}
-		local res = workspace:Raycast(me.Position + Vector3.new(0, 8, 0), Vector3.new(0, -56, 0), waterRay)
-		local water = res and isWater(res)
-		if water then surfY = res.Position.Y end
-		local now = os.clock()
-		if now >= nextInfo then
-			nextInfo = now + 0.5
-			if not res then
-				Run.waterInfo = "tia không trúng gì"
-			else
-				Run.waterInfo = string.format("%s | %s | CanCollide=%s | %s", res.Instance:GetFullName(), tostring(res.Material), tostring(res.Instance.CanCollide), water and "nhận là nước" or "không phải nước")
-			end
-		end
-	end
-	if surfY then
-		if not waterPart then
-			waterPart = mk("Part", {Name = "FrostWater", Anchored = true, CanCollide = true, CanQuery = false, Transparency = 1, Size = Vector3.new(16, 1, 16)})
-		end
-		waterPart.CFrame = CFrame.new(me.Position.X, surfY - 0.5, me.Position.Z)
-		if waterPart.Parent ~= workspace then waterPart.Parent = workspace end
-		-- đang chìm hoặc bơi: nâng lên đứng trên nền (gốc nhân vật cao hơn mặt nước khoảng 3 studs khi đứng)
-		if me.Position.Y < surfY + 2.2 and me.Position.Y > surfY - 8 then
-			me.AssemblyLinearVelocity = Vector3.zero
-			me.CFrame = me.CFrame + Vector3.new(0, surfY + 3.2 - me.Position.Y, 0)
-		end
-	elseif waterPart and waterPart.Parent then
-		waterPart.Parent = nil
-	end
-end)
-end
-
 -- ===== Cập nhật nhãn (0.3 giây, chỉ phần đang hiển thị) =====
-local fabOn = false
 task.spawn(function()
 	while Alive do
 		task.wait(0.3)
@@ -1288,25 +760,11 @@ task.spawn(function()
 		local ratio = (h and h.MaxHealth > 0) and h.Health / h.MaxHealth or 0
 		TweenService:Create(hpFill, TweenInfo.new(0.25), {Size = UDim2.fromScale(math.clamp(ratio, 0, 1), 1), BackgroundColor3 = ratio < Config.SafeLow and C.red or C.good}):Play()
 		if win.Visible then
-			local gomText = State.Bring and string.format("Gom: tụ %d/%d  |  không quyền %d  |  giành %d", Run.bring.moved + Run.bring.held, Run.bring.cand, Run.bring.notOwned, Run.claimed) or "Gom: tắt"
+			local gomText = State.Bring and string.format("Gom: tụ %d/%d  |  không có quyền %d  |  ngoài tầm %d", Run.bring.moved + Run.bring.held, Run.bring.cand, Run.bring.notOwned, Run.bring.far) or "Gom: tắt"
 				farmInfo.Text = string.format("%s\nQuest: %s\nCấp %d  |  Giết %d  |  DPS %d  |  FPS %d\nĐứng %.1f/%.1f studs  |  Trúng %d%%  |  Nhịp x%.2f\n%s", Run.status, Q.last, myLevel(), Run.kills,
 					math.floor(currentDps()), math.floor(fpsAvg), Run.reach, Config.FarmDist, hitRate(), Config.SpeedMul * Run.pace, gomText)
 				if Run.fired > 200 then Run.fired, Run.landed = Run.fired / 2, Run.landed / 2 end   -- tỉ lệ trúng chỉ tính theo đoạn gần đây
 			diagInfo.Text = Run.diag
-			statsInfoBox.Text = Run.statsText
-			local t = heldTool()
-			local lines = {"Đang cầm: " .. (t and t.Name or "không có")}
-			if t then
-				local mv = masteryOf(t)
-				lines[#lines + 1] = "Mastery: " .. tostring(mv)
-				for _, d in ipairs(skillDefs(t)) do
-					lines[#lines + 1] = string.format("%s cần mastery %d: %s", d.key, d.req, (mv and mv >= d.req) and "mở" or "khoá")
-				end
-				local ids = {}
-				for id in pairs(Recorded) do ids[#ids + 1] = id end
-				lines[#lines + 1] = "Đã học: " .. (#ids > 0 and table.concat(ids, ", ") or "chưa có (Z có sẵn)")
-			end
-			skillInfo.Text = table.concat(lines, "\n")
 		end
 	end
 end)
