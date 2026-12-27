@@ -54,7 +54,7 @@ local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 local Config = {
 	TweenSpeed = 160, FarArea = 350, FastHop = true,                                        -- CHƯA TINH CHỈNH
 	FarmDist = 4.5, FarmHeight = 7.5, FarmDistMin = 3, ReachStep = 1,                           -- tầm đứng cách quái: CHƯA TINH CHỈNH, tự canh khi bật "Tự canh tầm đánh"
-	SpeedMul = 1.0, AttackInterval = 0.1, DefaultM1Gap = 0.1, UseComboGap = true, KillTimeout = 25, StuckTime = 5,
+	SpeedMul = 1.0, AttackInterval = 0.1, DefaultM1Gap = 0.3, UseComboGap = true, KillTimeout = 25, StuckTime = 5,
 	LevelMargin = 0, AroundRadius = 250, YLimit = 200000,                                   -- cho phép học cả spawn ở cao độ lớn
 	BringRadius = 350, BringMax = 8, BringMin = 3, SweepMaxDist = 600, SweepGap = 8,
 	DodgeHp = 0.60, DodgeCooldown = 1.5,                                                    -- DodgeCooldown CHƯA BIẾT giá trị thật của game
@@ -838,7 +838,7 @@ local function attack()
 	local tool = heldTool() or equipCombat()
 	if not tool or tool:GetAttribute("SkillBusy") or tool:GetAttribute("UsingSkill") then return end
 	hookToolConfig(tool)
-	local gap = Config.AttackInterval
+	local gap = math.max(Config.AttackInterval, Config.DefaultM1Gap)
 	if tool.Name == "Combat" then
 		local remote = tool:FindFirstChild("RemoteEvent")
 		if not remote then return end
