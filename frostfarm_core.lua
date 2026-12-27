@@ -278,6 +278,17 @@ function Q.load()
 	Q.loaded = n
 end
 pcall(Q.load)
+task.spawn(function()
+	local attempts = 0
+	while Alive and Q.loaded == 0 and attempts < 20 do
+		task.wait(1)
+		attempts = attempts + 1
+		pcall(Q.load)
+	end
+	if Alive and Q.loaded == 0 then
+		Q.last = "chưa đọc được QuestData / Modules.Quests"
+	end
+end)
 
 -- quest tốt nhất cho một loại quái ở cấp hiện tại: LevelReq cao nhất mà vẫn <= cấp
 function Q.pick(mob)
@@ -295,12 +306,15 @@ if qEvent and qEvent:IsA("RemoteEvent") then
 	bind(qEvent.OnClientEvent, function(kind, data)
 		if kind == "Start" and type(data) == "table" then
 			Q.active = {mob = data.Mob, need = data.Need, progress = data.Progress or 0}
+			Q.last = string.format("%s 0/%s", tostring(data.Name or data.Mob), tostring(data.Need or "?"))
 		elseif kind == "Update" and type(data) == "table" then
 			if Q.active and Q.active.mob == data.Mob then
 				Q.active.progress = data.Progress or Q.active.progress
+				Q.active.need = data.Need or Q.active.need
 			else
 				Q.active = {mob = data.Mob, need = data.Need, progress = data.Progress or 0}
 			end
+			Q.last = string.format("%s %s/%s", tostring(data.Mob or "?"), tostring(data.Progress or 0), tostring(data.Need or "?"))
 		elseif kind == "Complete" or kind == "Abandon" then
 			Q.active = nil
 			Q.nextTry = 0
@@ -456,62 +470,90 @@ local function groundPos(pos, up, down)
 	return res and (res.Position + Vector3.new(0, 5, 0)) or (pos + Vector3.new(0, 6, 0))
 end
 
-local lastTp = 0
+local lastTp, tpBusy = 0, false
 local function teleportTo(target)
-	local gap = os.clock() - lastTp
-	if gap < 0.15 then task.wait(0.15 - gap) end
-	lastTp = os.clock()
-	local me = hrp()
-	if not me then return false end
-	if (target - me.Position).Magnitude > 1200 then
-		-- chỉ đợi map stream khi đi xa, đi gần thì không cần
-		local done = false
-		task.spawn(function()
-			pcall(function() lp:RequestStreamAroundAsync(target) end)
-			done = true
-		end)
-		local t0 = os.clock()
-		while not done and os.clock() - t0 < Config.StreamWait do task.wait() end
-		me = hrp()
+	-- Serialize movement requests so farm, quest and UI actions cannot overlap.
+	local lockDeadline = os.clock() + 4
+	while tpBusy and Alive and os.clock() < lockDeadline do task.wait(0.05) end
+	if tpBusy or not Alive or typeof(target) ~= "Vector3" then return false end
+	tpBusy = true
+
+	local ok, moved = pcall(function()
+		local gap = os.clock() - lastTp
+		if gap < 0.25 then task.wait(0.25 - gap) end
+		lastTp = os.clock()
+
+		local me = hrp()
 		if not me then return false end
+		if (target - me.Position).Magnitude > 1200 then
+			local done = false
+			task.spawn(function()
+				pcall(function() lp:RequestStreamAroundAsync(target) end)
+				done = true
+			end)
+			local t0 = os.clock()
+			while not done and os.clock() - t0 < Config.StreamWait do task.wait(0.05) end
+			me = hrp()
+			if not me then return false end
+		end
+
+		local dest = CFrame.new(target) * me.CFrame.Rotation
+		if Config.TeleportMode == "glide" then
+			State.TpNoclip = true
+			local tween, completedConn, finished = nil, nil, false
+			local glideOk, glideErr = pcall(function()
+				tween = TweenService:Create(me, TweenInfo.new(Config.GlideTime, Enum.EasingStyle.Linear), {CFrame = dest})
+				completedConn = tween.Completed:Connect(function() finished = true end)
+				tween:Play()
+				local deadline = os.clock() + math.max(2, Config.GlideTime + 1.5)
+				while Alive and not finished and os.clock() < deadline do task.wait(0.05) end
+			end)
+			if tween and not finished then pcall(function() tween:Cancel() end) end
+			if completedConn then pcall(function() completedConn:Disconnect() end) end
+			State.TpNoclip = false
+			if not glideOk then error(glideErr) end
+			if not finished then return false end
+		else
+			local cam = workspace.CurrentCamera
+			local delta = dest.Position - me.Position
+			local wasAnchored = me.Anchored
+			local moveOk, moveErr = pcall(function()
+				me.Anchored = true
+				me.AssemblyLinearVelocity = Vector3.zero
+				me.CFrame = dest
+				if cam then cam.CFrame = cam.CFrame + delta end
+				task.wait(0.05)
+			end)
+			pcall(function()
+				if me.Parent then
+					me.Anchored = wasAnchored
+					me.AssemblyLinearVelocity = Vector3.zero
+				end
+			end)
+			if not moveOk then error(moveErr) end
+		end
+
+		task.wait(0.12)
+		me = hrp()
+		return me ~= nil and (me.Position - target).Magnitude <= 80
+	end)
+
+	State.TpNoclip = false
+	tpBusy = false
+	if not ok then
+		Run.lastFail = "Lỗi teleport: " .. tostring(moved)
+		return false
 	end
-	local dest = CFrame.new(target) * me.CFrame.Rotation
-	if Config.TeleportMode == "glide" then
-		State.TpNoclip = true
-		local tw = TweenService:Create(me, TweenInfo.new(Config.GlideTime, Enum.EasingStyle.Linear), {CFrame = dest})
-		local finished = false
-		local completedConn = tw.Completed:Connect(function() finished = true end)
-		tw:Play()
-		local deadline = os.clock() + math.max(2, Config.GlideTime + 1.5)
-		while Alive and not finished and os.clock() < deadline do task.wait(0.05) end
-		if not finished then pcall(function() tw:Cancel() end) end
-		pcall(function() completedConn:Disconnect() end)
-		State.TpNoclip = false
-	else
-		local cam = workspace.CurrentCamera
-		local delta = dest.Position - me.Position
-		pcall(function()
-			me.Anchored = true
-			me.AssemblyLinearVelocity = Vector3.zero
-			me.CFrame = dest
-			if cam then cam.CFrame = cam.CFrame + delta end   -- dời camera cùng frame để khỏi giật
-			task.wait(0.05)
-		end)
-		me.Anchored = false
-		me.AssemblyLinearVelocity = Vector3.zero
-	end
-	task.wait(0.12)
-	me = hrp()
-	return me ~= nil and (me.Position - target).Magnitude <= 80
+	return moved == true
 end
 
 local function reach(pos)
 	if teleportTo(pos) then Run.tpFails = 0 return true end
 	local prev = Config.TeleportMode
 	Config.TeleportMode = "glide"
-	local ok = teleportTo(pos)
+	local callOk, moved = pcall(teleportTo, pos)
 	Config.TeleportMode = prev
-	if ok then Run.tpFails = 0 return true end
+	if callOk and moved then Run.tpFails = 0 return true end
 	Run.tpFails = Run.tpFails + 1
 	local me = hrp()
 	Run.lastFail = string.format("TP thất bại, cách đích %d studs | zone=%s | khoá=%s", me and math.floor((me.Position - pos).Magnitude) or -1,
@@ -525,7 +567,12 @@ function Q.ensure(name)
 	Q.lastName = name
 	local now = os.clock()
 	if Q.busy or now < Q.nextTry then return end
-	if Q.active and Q.active.mob == name then return end
+	if Q.active then
+		if Q.active.mob == name then return end
+		Q.last = string.format("đang làm quest %s (%s/%s)", tostring(Q.active.mob or "?"), tostring(Q.active.progress or 0), tostring(Q.active.need or "?"))
+		Q.nextTry = now + 3
+		return
+	end
 	local e = Q.pick(name)
 	if not e then
 		Q.last = "không có quest cho " .. tostring(name) .. " ở cấp " .. myLevel()
@@ -588,17 +635,8 @@ function Q.ensure(name)
 
 			-- Gửi yêu cầu đúng một lần sau khi đã ở cạnh NPC.
 			res, err = start()
-			-- Chỉ thử bỏ quest cũ khi server trả về một trạng thái rõ ràng khác Accepted/LevelTooLow.
-			-- Lỗi InvokeServer/network thì chờ cooldown, không spam remote.
-			if res ~= nil and res ~= "Accepted" and res ~= "LevelTooLow"
-				and os.clock() - Q.lastAbandon > 8 and Alive and State.Quest then
-				Q.lastAbandon = os.clock()
-				pcall(function() R.QuestRequest:InvokeServer("AbandonQuest") end)
-				task.wait(0.5)
-				if Alive and State.Farm and State.Quest then
-					res, err = start()
-				end
-			end
+			-- Unknown responses are not a reason to abandon a valid quest.
+			-- Keep the current state and let a later event / cooldown resolve it.
 		end)
 
 		if not flowOk then
@@ -1479,9 +1517,17 @@ bind(UIS.JumpRequest, function()
 		if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
 	end
 end)
+local lastIdleAction = 0
 bind(lp.Idled, function()
-	VirtualUser:CaptureController()
-	VirtualUser:ClickButton2(Vector2.new())
+	if not Alive then return end
+	local now = os.clock()
+	if now - lastIdleAction < 20 then return end
+	lastIdleAction = now
+	local ok, err = pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
+	end)
+	if not ok then Run.lastFail = "AFK event unavailable: " .. tostring(err) end
 end)
 
 -- ===== ESP =====
