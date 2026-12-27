@@ -207,6 +207,35 @@ local Q = {byMob = {}, active = nil, nextTry = 0, busy = false, last = "chưa g�
 -- Toạ độ NPC có trong dump (ctx npc=...@3m lúc StartQuest). Chỉ dùng để thử lại khi server không trả "Accepted"; CHƯA BIẾT server có kiểm tra khoảng cách hay không.
 Q.npc = {BanditQuest1 = Vector3.new(1059, 17, 1550), MarineQuest = Vector3.new(-2709, 23, 2105),
 	JungleQuest = Vector3.new(-1598, 36, 153), BuggyQuest1 = Vector3.new(-1141, 4, 3832)}
+Q.npcNames = {
+	BanditQuest1 = "Bandit Quest Giver",
+	MarineQuest = "Marine Quest Giver",
+	JungleQuest = "Adventure",
+	BuggyQuest1 = "Pirate Adventurer",
+}
+
+-- Tìm NPC đang có trong Workspace trước; nếu game chưa stream NPC thì dùng điểm đứng đã quan sát.
+local function resolveQuestNpc(entry)
+	local folder = workspace:FindFirstChild("NPCs") or NPCFolder
+	local npcName = entry and Q.npcNames[entry.key]
+	local model = folder and npcName and folder:FindFirstChild(npcName)
+	if not model and folder and npcName then
+		for _, child in ipairs(folder:GetDescendants()) do
+			if child:IsA("Model") and child.Name == npcName then
+				model = child
+				break
+			end
+		end
+	end
+	local npcRoot = model and rootOf(model)
+	if npcRoot then
+		local stand = npcRoot.Position + npcRoot.CFrame.LookVector * 4 + Vector3.new(0, 2, 0)
+		return stand, npcRoot, npcName
+	end
+	local fallback = entry and Q.npc[entry.key]
+	if fallback then return fallback, nil, npcName or entry.key end
+	return nil, nil, npcName or (entry and entry.key) or "NPC"
+end
 
 function Q.load()
 	local function absorb(tbl)
@@ -450,8 +479,13 @@ local function teleportTo(target)
 	if Config.TeleportMode == "glide" then
 		State.TpNoclip = true
 		local tw = TweenService:Create(me, TweenInfo.new(Config.GlideTime, Enum.EasingStyle.Linear), {CFrame = dest})
+		local finished = false
+		local completedConn = tw.Completed:Connect(function() finished = true end)
 		tw:Play()
-		tw.Completed:Wait()
+		local deadline = os.clock() + math.max(2, Config.GlideTime + 1.5)
+		while Alive and not finished and os.clock() < deadline do task.wait(0.05) end
+		if not finished then pcall(function() tw:Cancel() end) end
+		pcall(function() completedConn:Disconnect() end)
 		State.TpNoclip = false
 	else
 		local cam = workspace.CurrentCamera
@@ -485,7 +519,7 @@ local function reach(pos)
 	return false
 end
 
--- Nhận quest cho loại quái đang farm. Có cooldown nên gọi mỗi vòng farm cũng không sao.
+-- Đến gần NPC của quest trước, chỉ gửi StartQuest sau khi đã xác nhận đứng đủ gần.
 function Q.ensure(name)
 	if not (State.Quest and R.QuestRequest and name) then return end
 	Q.lastName = name
@@ -498,37 +532,91 @@ function Q.ensure(name)
 		Q.nextTry = now + 8
 		return
 	end
-	Q.busy, Q.nextTry = true, now + 3
+
+	Q.busy, Q.nextTry = true, now + 5
 	task.spawn(function()
 		local tag = e.key .. "#" .. e.num
-		local function start()
-			local ok, res = pcall(function() return R.QuestRequest:InvokeServer("StartQuest", {Number = e.num, Table = e.key}) end)
-			if ok then return res end
-			return nil, tostring(res)
-		end
-		local res, err = start()
-		-- trả về lạ (không phải Accepted / LevelTooLow): có thể đang giữ quest khác, bỏ quest cũ rồi nhận lại một lần
-		if res ~= nil and res ~= "Accepted" and res ~= "LevelTooLow" and os.clock() - Q.lastAbandon > 6 then
-			Q.lastAbandon = os.clock()
-			pcall(function() R.QuestRequest:InvokeServer("AbandonQuest") end)
-			task.wait(0.4)
+		local res, err
+		local flowOk, flowErr = pcall(function()
+			local npcPos, npcRoot, npcName = resolveQuestNpc(e)
+			if not npcPos then
+				Q.last = "chưa có vị trí NPC cho " .. tag
+				Q.nextTry = os.clock() + 20
+				return
+			end
+			if not (Alive and State.Farm and State.Quest) then
+				Q.last = "đã huỷ bước nhận quest"
+				return
+			end
+
+			local me = hrp()
+			local checkPos = (npcRoot and npcRoot.Parent and npcRoot.Position) or npcPos
+			local distance = me and (me.Position - checkPos).Magnitude or math.huge
+			if distance > 12 then
+				Q.last = "đang đến NPC: " .. tostring(npcName)
+				Run.status = "Đến NPC nhận quest: " .. tostring(npcName)
+				local arrived = reach(npcPos)
+				if not arrived then
+					Q.last = "không tới được NPC: " .. tostring(npcName)
+					Q.nextTry = os.clock() + 12
+					return
+				end
+			end
+
+			task.wait(0.25)
+			if not (Alive and State.Farm and State.Quest) then
+				Q.last = "đã huỷ bước nhận quest"
+				return
+			end
+
+			me = hrp()
+			checkPos = (npcRoot and npcRoot.Parent and npcRoot.Position) or npcPos
+			distance = me and (me.Position - checkPos).Magnitude or math.huge
+			if distance > 18 then
+				Q.last = string.format("chưa đủ gần NPC %s (%.0f studs)", tostring(npcName), distance)
+				Q.nextTry = os.clock() + 12
+				return
+			end
+
+			local function start()
+				local ok, value = pcall(function()
+					return R.QuestRequest:InvokeServer("StartQuest", {Number = e.num, Table = e.key})
+				end)
+				if ok then return value end
+				return nil, tostring(value)
+			end
+
+			-- Gửi yêu cầu đúng một lần sau khi đã ở cạnh NPC.
 			res, err = start()
-		end
-		-- vẫn không nhận được: thử lại sát NPC (chỉ 4 NPC có toạ độ trong dump)
-		local npc = Q.npc[e.key]
-		if res ~= nil and res ~= "Accepted" and res ~= "LevelTooLow" and npc and State.Farm then
-			reach(npc + Vector3.new(0, 4, 3))
-			task.wait(0.3)
-			res, err = start()
-		end
-		if res == "Accepted" then
-			Q.last = "Đã nhận " .. tag .. " (" .. name .. ")"
+			-- Chỉ thử bỏ quest cũ khi server trả về một trạng thái rõ ràng khác Accepted/LevelTooLow.
+			-- Lỗi InvokeServer/network thì chờ cooldown, không spam remote.
+			if res ~= nil and res ~= "Accepted" and res ~= "LevelTooLow"
+				and os.clock() - Q.lastAbandon > 8 and Alive and State.Quest then
+				Q.lastAbandon = os.clock()
+				pcall(function() R.QuestRequest:InvokeServer("AbandonQuest") end)
+				task.wait(0.5)
+				if Alive and State.Farm and State.Quest then
+					res, err = start()
+				end
+			end
+		end)
+
+		if not flowOk then
+			Q.last = "lỗi luồng quest: " .. tostring(flowErr)
+			Q.nextTry = os.clock() + 15
+		elseif res == "Accepted" then
+			Q.last = "đã nhận " .. tag .. " tại NPC"
 		elseif res == "LevelTooLow" then
-			Q.last = "Cấp chưa đủ cho " .. tag
+			Q.last = "cấp chưa đủ cho " .. tag
 			Q.nextTry = os.clock() + 30
+		elseif res ~= nil then
+			Q.last = "StartQuest " .. tag .. " trả về " .. tostring(res)
+			Q.nextTry = os.clock() + 12
+		elseif Q.last:find("đã huỷ") or Q.last:find("không tới được") or Q.last:find("chưa có vị trí") then
+			-- nextTry đã được đặt tại nhánh xử lý tương ứng
 		else
-			Q.last = "StartQuest " .. tag .. " trả về " .. tostring(res) .. (err and (" | lỗi: " .. err) or "")
-			Q.nextTry = os.clock() + 8
+			Q.last = "không nhận được phản hồi từ server" .. (err and (" | " .. tostring(err)) or "")
+			Q.nextTry = os.clock() + 15
 		end
 		Q.busy = false
 	end)
@@ -1276,15 +1364,21 @@ local function farmStep()
 end
 
 task.spawn(function()
+	local errorStreak = 0
 	while Alive do
 		task.wait()
 		if State.Farm then
 			local ok, err = pcall(farmStep)
-			if not ok then
-				setStatus("Lỗi: " .. tostring(err))
-				task.wait(1)
+			if ok then
+				errorStreak = math.max(0, errorStreak - 1)
+			else
+				errorStreak = math.min(errorStreak + 1, 5)
+				local pause = math.min(8, 0.75 * (2 ^ (errorStreak - 1)))
+				setStatus("Tạm nghỉ sau lỗi (" .. errorStreak .. "/5): " .. tostring(err))
+				task.wait(pause)
 			end
 		else
+			errorStreak = 0
 			task.wait(0.2)
 		end
 	end
