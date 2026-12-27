@@ -344,10 +344,10 @@ local function pickType()
 
 	-- Đang có quest thì giữ đúng loại quái của quest đó, tránh đổi mục tiêu giữa chừng.
 	local activeMob = State.Quest and Q.active and Q.active.mob
-	if type(activeMob) == "string" then
+	if type(activeMob) == "string" and (Unreach[activeMob] or 0) < now then
 		local activeData = Known[activeMob]
-		if activeData and not activeData.boss and (not activeData.level or activeData.level <= lv)
-			and (Unreach[activeMob] or 0) < now then
+		-- QuestEvent là xác nhận trực tiếp từ game; giữ mục tiêu dù vùng quái chưa stream xong.
+		if not activeData or (not activeData.boss and (not activeData.level or activeData.level <= lv)) then
 			return activeMob
 		end
 	end
