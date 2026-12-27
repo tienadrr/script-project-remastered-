@@ -184,7 +184,9 @@ local function refreshWindowLayout()
 	local current = win.AbsolutePosition
 	local centerX = current.X + win.AbsoluteSize.X * 0.5
 	local topY = current.Y
-	centerX = math.clamp(centerX, pxW * 0.5 + 8, vp.X - pxW * 0.5 - 8)
+	local minCenterX = math.min(pxW * 0.5 + 8, vp.X * 0.5)
+	local maxCenterX = math.max(minCenterX, vp.X - pxW * 0.5 - 8)
+	centerX = math.clamp(centerX, minCenterX, maxCenterX)
 	topY = math.clamp(topY, 62, math.max(62, vp.Y - pxH - 8))
 	win.Position = UDim2.fromOffset(centerX, topY)
 end
