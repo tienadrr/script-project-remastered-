@@ -1,6 +1,6 @@
 -- Frost Farm loader: build có scope UI và snow tách riêng để tránh giới hạn local registers.
 local BASE = "https://raw.githubusercontent.com/tienadrr/script-project-remastered-/main/"
-local BUILD = "20261227-frostfall-clean-2"
+local BUILD = "20261227-frostfall-clean-3"
 
 local okA, core = pcall(game.HttpGet, game, BASE .. "frostfarm_core.lua?v=" .. BUILD)
 local okB, ui = pcall(game.HttpGet, game, BASE .. "frostfarm_ui.lua?v=" .. BUILD)
