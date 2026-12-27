@@ -159,18 +159,21 @@ local toastL = mk("TextLabel", {BackgroundColor3 = C.card, TextColor3 = C.text, 
 round(toastL, 16)
 mk("UIPadding", {PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16)}, toastL)
 mk("UIStroke", {Color = C.accent, Thickness = 1}, toastL)
-local toastToken = 0
-local function toast(text)
-	toastToken = toastToken + 1
-	local mine = toastToken
-	toastL.Text, toastL.Visible = text, true
+local toastState = {token = 0, text = nil, at = -math.huge}
+local function toast(message)
+	local now = os.clock()
+	if message == toastState.text and now - toastState.at < 3 then return end
+	toastState.text, toastState.at = message, now
+	toastState.token = toastState.token + 1
+	local mine = toastState.token
+	toastL.Text, toastL.Visible = message, true
 	toastL.Position = UDim2.new(0.5, 0, 0, -40)
 	TweenService:Create(toastL, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position = UDim2.new(0.5, 0, 0, 12)}):Play()
 	task.delay(2.4, function()
-		if mine ~= toastToken then return end
+		if mine ~= toastState.token then return end
 		TweenService:Create(toastL, TweenInfo.new(0.2), {Position = UDim2.new(0.5, 0, 0, -40)}):Play()
 		task.delay(0.22, function()
-			if mine == toastToken then toastL.Visible = false end
+			if mine == toastState.token then toastL.Visible = false end
 		end)
 	end)
 end
@@ -206,7 +209,7 @@ end
 -- Dump: QuestRequest:InvokeServer("StartQuest", {Number = số thứ tự trong danh sách quest, Table = tên bảng quest}) trả "Accepted" hoặc "LevelTooLow".
 -- QuestEvent gửi "Start" / "Update" / "Complete" / "Abandon"; "Complete" tự đến khi đủ số quái (dump không có lệnh trả quest riêng).
 -- Bảng quest (LevelReq, Task = {tên quái = số lượng}) đọc từ ReplicatedStorage.QuestData và Modules.Quests của chính game, không chép tay.
-local Q = {byMob = {}, active = nil, nextTry = 0, busy = false, last = "chưa gửi", lastAbandon = -100, lastName = nil, loaded = 0}
+local Q = {byMob = {}, active = nil, nextTry = 0, busy = false, last = "chưa gửi", lastAbandon = -100, lastName = nil, loaded = 0, lastEventAt = 0}
 -- Toạ độ NPC có trong dump (ctx npc=...@3m lúc StartQuest). Chỉ dùng để thử lại khi server không trả "Accepted"; CHƯA BIẾT server có kiểm tra khoảng cách hay không.
 Q.npc = {BanditQuest1 = Vector3.new(1059, 17, 1550), MarineQuest = Vector3.new(-2709, 23, 2105),
 	JungleQuest = Vector3.new(-1598, 36, 153), BuggyQuest1 = Vector3.new(-1141, 4, 3832)}
@@ -308,9 +311,19 @@ local qEvent = Remotes:FindFirstChild("QuestEvent")
 if qEvent and qEvent:IsA("RemoteEvent") then
 	bind(qEvent.OnClientEvent, function(kind, data)
 		if kind == "Start" and type(data) == "table" then
-			Q.active = {mob = data.Mob, need = data.Need, progress = data.Progress or 0}
-			Q.last = string.format("%s 0/%s", tostring(data.Name or data.Mob), tostring(data.Need or "?"))
+			Q.lastEventAt = os.clock()
+			if type(data.Mob) == "string" then
+				Q.active = {mob = data.Mob, need = data.Need, progress = data.Progress or 0}
+				Q.last = string.format("%s %s/%s", tostring(data.Name or data.Mob), tostring(data.Progress or 0), tostring(data.Need or "?"))
+			else
+				Q.last = "server gửi QuestEvent Start nhưng thiếu tên mục tiêu"
+			end
 		elseif kind == "Update" and type(data) == "table" then
+			Q.lastEventAt = os.clock()
+			if type(data.Mob) ~= "string" then
+				Q.last = "server gửi QuestEvent Update nhưng thiếu tên mục tiêu"
+				return
+			end
 			if Q.active and Q.active.mob == data.Mob then
 				Q.active.progress = data.Progress or Q.active.progress
 				Q.active.need = data.Need or Q.active.need
@@ -319,6 +332,7 @@ if qEvent and qEvent:IsA("RemoteEvent") then
 			end
 			Q.last = string.format("%s %s/%s", tostring(data.Mob or "?"), tostring(data.Progress or 0), tostring(data.Need or "?"))
 		elseif kind == "Complete" or kind == "Abandon" then
+			Q.lastEventAt = os.clock()
 			Q.active = nil
 			Q.nextTry = 0
 			if kind == "Complete" and Q.lastName and State.Farm and State.Quest then
@@ -646,7 +660,14 @@ function Q.ensure(name)
 			Q.last = "lỗi luồng quest: " .. tostring(flowErr)
 			Q.nextTry = os.clock() + 15
 		elseif res == "Accepted" then
-			Q.last = "đã nhận " .. tag .. " tại NPC"
+			Q.last = "server trả Accepted; đang chờ QuestEvent xác nhận " .. tag
+			Q.nextTry = os.clock() + 15
+			task.delay(3, function()
+				if not Alive then return end
+				if Q.active and Q.active.mob == name then return end
+				Q.last = "chưa có QuestEvent xác nhận " .. tag .. "; nhiệm vụ chưa được xác minh"
+				Q.nextTry = math.max(Q.nextTry, os.clock() + 10)
+			end)
 		elseif res == "LevelTooLow" then
 			Q.last = "cấp chưa đủ cho " .. tag
 			Q.nextTry = os.clock() + 30
@@ -1723,6 +1744,7 @@ local function diagText()
 		string.format("Quái loại này: %d đang tải, %d còn sống, %d điểm spawn nhớ", loaded, aliveN, k and #k.spots or 0),
 		"Đang bỏ qua: " .. (#un > 0 and table.concat(un, ", ") or "không"),
 		string.format("Quest: %s | đang làm: %s | bảng quest nạp %d loại quái", Q.last, qa, Q.loaded),
+		string.format("QuestEvent: %s", Q.lastEventAt > 0 and (string.format("%.1fs trước", os.clock() - Q.lastEventAt)) or "chưa nhận được"),
 		string.format("TP thất bại liên tiếp: %d | lần cuối: %s", Run.tpFails, Run.lastFail),
 		string.format("Zone=%s Lock=%s CanSet=%s Sea=%s", tostring(lp:GetAttribute("CurrentZone")), tostring(lp:GetAttribute("ZoneLocked")), tostring(lp:GetAttribute("CanSetZone")), tostring(lp:GetAttribute("SeaLoading"))),
 		string.format("Streaming=%s | Unloaded=%s | isnetworkowner=%s", tostring(workspace.StreamingEnabled), tostring(unl and #unl:GetChildren() or "không có"), tostring(isnetworkowner ~= nil)),
