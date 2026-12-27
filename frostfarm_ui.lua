@@ -67,12 +67,12 @@ local W, H
 local function fitSize()
 	local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(800, 450)
 	local scale = math.clamp(Config.UIScale, 0.6, 1.2)
-	local width = math.min(520, math.max(220, math.floor((vp.X - 20) / scale)))
-	local height = math.min(356, math.max(184, math.floor((vp.Y - 92) / scale)))
+	local width = math.min(600, math.max(280, math.floor((vp.X - 16) / scale)))
+	local height = math.min(500, math.max(230, math.floor((vp.Y - 88) / scale)))
 	return width, height
 end
 W, H = fitSize()
-local RAIL = math.clamp(math.floor(W * 0.19), 78, 100)
+local RAIL = math.clamp(math.floor(W * 0.23), 104, 132)
 local winOpen = true
 
 local win = mk("Frame", {BackgroundColor3 = C.bg, Size = UDim2.fromOffset(W, H), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 70), ClipsDescendants = true, BorderSizePixel = 0, ZIndex = 30}, gui)
@@ -92,9 +92,9 @@ mk("UIGradient", {Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(1, Color3.fromRGB(13, 21, 35)),
 }), Rotation = 90}, rail)
 mk("Frame", {Position = UDim2.new(1, -1, 0, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = WHITE, BackgroundTransparency = 0.91, BorderSizePixel = 0, ZIndex = 33}, rail)
-local railInd = round(mk("Frame", {Position = UDim2.fromOffset(7, 54), Size = UDim2.new(1, -14, 0, 38), BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 33}, rail), 11)
+local railInd = round(mk("Frame", {Position = UDim2.fromOffset(7, 56), Size = UDim2.new(1, -14, 0, 40), BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 33}, rail), 11)
 stroke(railInd, 0.76, 1, C.accent)
-local topBar = mk("Frame", {Position = UDim2.fromOffset(RAIL, 0), Size = UDim2.new(1, -RAIL, 0, 44), BackgroundColor3 = Color3.fromRGB(35, 55, 79), BackgroundTransparency = 0.08, Active = true, ZIndex = 34}, win)
+local topBar = mk("Frame", {Position = UDim2.fromOffset(RAIL, 0), Size = UDim2.new(1, -RAIL, 0, 48), BackgroundColor3 = Color3.fromRGB(35, 55, 79), BackgroundTransparency = 0.08, Active = true, ZIndex = 34}, win)
 mk("UIGradient", {Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(0, Color3.fromRGB(38, 61, 87)),
 	ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 34, 53)),
@@ -102,7 +102,7 @@ mk("UIGradient", {Color = ColorSequence.new({
 mk("Frame", {Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = WHITE, BackgroundTransparency = 0.91, BorderSizePixel = 0, ZIndex = 34}, topBar)
 local paneTitle = mk("TextLabel", {Position = UDim2.fromOffset(15, 0), Size = UDim2.new(0.6, 0, 1, 0), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "Farm", TextColor3 = C.text, TextSize = 17, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 35}, topBar)
 do
-local clockLbl = mk("TextLabel", {AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -46, 0, 0), Size = UDim2.fromOffset(60, 44), BackgroundTransparency = 1, Font = FONT_MED, Text = os.date("%H:%M"), TextColor3 = C.sub, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 35}, topBar)
+local clockLbl = mk("TextLabel", {AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -46, 0, 0), Size = UDim2.fromOffset(60, 48), BackgroundTransparency = 1, Font = FONT_MED, Text = os.date("%H:%M"), TextColor3 = C.sub, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 35}, topBar)
 task.spawn(function()
 	while Alive do
 		clockLbl.Text = os.date("%H:%M")
@@ -111,7 +111,7 @@ task.spawn(function()
 end)
 end
 draggable(topBar, win, nil, winScale)
-local content = mk("Frame", {Position = UDim2.fromOffset(RAIL, 44), Size = UDim2.new(1, -RAIL, 1, -44), BackgroundTransparency = 1, ZIndex = 32}, win)
+local content = mk("Frame", {Position = UDim2.fromOffset(RAIL, 48), Size = UDim2.new(1, -RAIL, 1, -48), BackgroundTransparency = 1, ZIndex = 32}, win)
 
 -- Pill giữa trên cùng: huy hiệu núi tuyết, trạng thái FARM/OFF, mũi tên; kéo được, chạm để mở/thu
 local pill = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 18), Size = UDim2.fromOffset(176, 44), BackgroundColor3 = T.pill, BorderSizePixel = 0, Active = true, ZIndex = 60}, gui)
@@ -216,7 +216,7 @@ end)
 
 -- Tab: icon vẽ bằng frame (font Gotham không có ❄ ⚡ ⌖ ⚙)
 local tabs, tabOrder = {}, 0
-local rebuildTeleport
+local rebuildTeleport, rebuildShop, refreshFruitESP
 local function drawIcon(kind, parent)
 	local root = mk("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 11, 0.5, 0), Size = UDim2.fromOffset(18, 18), BackgroundTransparency = 1, ZIndex = 37}, parent)
 	local parts, strokes = {}, {}
@@ -233,7 +233,15 @@ local function drawIcon(kind, parent)
 		local ring = round(mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(9, 9), Size = UDim2.fromOffset(15, 15), BackgroundTransparency = 1, ZIndex = 37}, root), 8)
 		strokes[#strokes + 1] = mk("UIStroke", {Color = C.sub, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, ring)
 		bar(4, 4, 0, 9, 9)
-	else                            -- ba chấm
+	elseif kind == "Shop" then
+		bar(12, 2, 0, 9, 4)
+		bar(12, 2, 0, 9, 9)
+		bar(12, 2, 0, 9, 14)
+	elseif kind == "Fruit/ESP" then
+		local ring = round(mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(8, 10), Size = UDim2.fromOffset(10, 13), Rotation = -32, BackgroundColor3 = C.sub, BorderSizePixel = 0, ZIndex = 37}, root), 7)
+		parts[#parts + 1] = ring
+		bar(7, 2, -35, 12, 5)
+	else
 		for _, x in ipairs({3, 9, 15}) do bar(4, 4, 0, x, 9) end
 	end
 	return function(col)
@@ -249,18 +257,20 @@ local function selectTab(name)
 		t.page.frame.Visible = on
 		if on then
 			paneTitle.Text = n
-			tw(railInd, 0.22, {Position = UDim2.fromOffset(7, 54 + (t.idx - 1) * 40)}, Enum.EasingStyle.Quint)
+			tw(railInd, 0.22, {Position = UDim2.fromOffset(7, 56 + (t.idx - 1) * 43)}, Enum.EasingStyle.Quint)
 			t.page.frame.CanvasPosition = Vector2.new(0, 0)
 			t.page.frame.Position = UDim2.fromOffset(18, 0)   -- trượt vào từ phải
 			tw(t.page.frame, 0.24, {Position = UDim2.fromOffset(0, 0)}, Enum.EasingStyle.Quint)
 		end
 	end
 	if name == "Tele" and rebuildTeleport then rebuildTeleport() end
+	if name == "Shop" and rebuildShop then rebuildShop() end
+	if name == "Fruit/ESP" and refreshFruitESP then refreshFruitESP() end
 end
 local function newPage(name)
 	local sf = mk("ScrollingFrame", {BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.WhenScrollable, Active = true, ClipsDescendants = true, ScrollBarThickness = 3, ScrollBarImageColor3 = Color3.fromRGB(154, 194, 226), ScrollBarImageTransparency = 0.58, Visible = false, ZIndex = 32}, content)
 	mk("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, sf)
-	mk("UIPadding", {PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 24), PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 16)}, sf)
+	mk("UIPadding", {PaddingTop = UDim.new(0, 16), PaddingBottom = UDim.new(0, 28), PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 18)}, sf)
 	local p = {frame = sf, order = 0}
 	function p:next()
 		self.order = self.order + 1
@@ -268,8 +278,8 @@ local function newPage(name)
 	end
 	tabOrder = tabOrder + 1
 	local idx = tabOrder
-	local btn = mk("TextButton", {Text = "", BackgroundTransparency = 1, AutoButtonColor = false, Position = UDim2.fromOffset(7, 54 + (idx - 1) * 40), Size = UDim2.new(1, -14, 0, 38), ZIndex = 36}, rail)
-	local lbl = mk("TextLabel", {Position = UDim2.fromOffset(34, 0), Size = UDim2.new(1, -36, 1, 0), BackgroundTransparency = 1, Text = name, Font = FONT_BOLD, TextSize = 13, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 37}, btn)
+	local btn = mk("TextButton", {Text = "", BackgroundTransparency = 1, AutoButtonColor = false, Position = UDim2.fromOffset(7, 56 + (idx - 1) * 43), Size = UDim2.new(1, -14, 0, 40), ZIndex = 36}, rail)
+	local lbl = mk("TextLabel", {Position = UDim2.fromOffset(34, 0), Size = UDim2.new(1, -36, 1, 0), BackgroundTransparency = 1, Text = name, Font = FONT_BOLD, TextSize = 11.5, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 37}, btn)
 	local tint = drawIcon(name, btn)
 	btn.MouseButton1Click:Connect(function() selectTab(name) end)
 	tabs[name] = {page = p, lbl = lbl, tint = tint, idx = idx}
@@ -355,7 +365,11 @@ buildSnowLayer()
 local function card(p, h)
 	local f = mk("Frame", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, h), BorderSizePixel = 0, LayoutOrder = p:next(), ZIndex = 33}, p.frame)
 	round(f, 13)
-	stroke(f, 0.86, 1, Color3.fromRGB(105, 139, 174))
+	mk("UIGradient", {Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(38, 56, 78)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(25, 38, 57)),
+	}), Rotation = 90}, f)
+	stroke(f, 0.78, 1, Color3.fromRGB(112, 166, 204))
 	f.MouseEnter:Connect(function() tw(f, 0.12, {BackgroundColor3 = C.card2}) end)
 	f.MouseLeave:Connect(function() tw(f, 0.16, {BackgroundColor3 = C.card}) end)
 	return f
@@ -570,11 +584,11 @@ dropdown(pFarm, "Chọn boss", function()
 end, function() return Config.BossName end, function(v) Config.BossName, Config.Mode = v, "Boss" end)
 
 section(pFarm, "CHIẾN ĐẤU")
-slider(pFarm, "Đứng xa tối đa", 3, 18, 0.5, function() return Config.FarmDist end, function(v)
+slider(pFarm, "Lệch ngang trên đầu quái", 3, 9, 0.5, function() return Config.FarmDist end, function(v)
 	Config.FarmDist = v
 	Run.reach = v
 end, "%.1f studs")
-slider(pFarm, "Độ cao đứng", 0, 12, 0.5, function() return Config.FarmHeight end, function(v) Config.FarmHeight = v end, "%.1f studs")
+slider(pFarm, "Độ cao trên quái", 6, 16, 0.5, function() return Config.FarmHeight end, function(v) Config.FarmHeight = v end, "%.1f studs")
 toggle(pFarm, "Tự dò tầm đánh", function() return State.AutoReach end, function(v)
 	State.AutoReach = v
 	Run.reach = Config.FarmDist
@@ -584,12 +598,13 @@ toggle(pFarm, "Tự chỉnh nhịp đánh", function() return State.AutoPace end
 	Run.pace = 1
 end, "Trúng ít thì chậm lại, trúng đều thì nhanh lên")
 slider(pFarm, "Nhịp đánh (theo cooldown game)", 1, 1.6, 0.05, function() return Config.SpeedMul end, function(v) Config.SpeedMul = math.max(1, v) end, "x%.2f")
+toggle(pFarm, "Giảm tiếng đòn đánh", function() return State.QuietCombat end, function(v) State.QuietCombat = v end, "Chỉ giảm âm thanh vũ khí/đòn đánh của nhân vật")
 
 section(pFarm, "GOM QUÁI")
 toggle(pFarm, "Gom quái", function() return State.Bring end, function(v)
 	State.Bring = v
-	if v and not isnetworkowner then toast("Executor thiếu isnetworkowner: gom quái sẽ không chạy") end
-end, "Kéo quái cùng loại về một điểm")
+	if v and not isnetworkowner then toast("Không có API quyền mạng: dùng chọn tâm cụm, không kéo NPC") end
+end, "Kéo mục tiêu có quyền; chọn tâm cụm để dụ các quái khác")
 toggle(pFarm, "Quét điểm spawn", function() return State.Sweep end, function(v) State.Sweep = v end, "Ghé điểm spawn khác khi thiếu quái")
 slider(pFarm, "Bán kính gom", 50, 500, 10, function() return Config.BringRadius end, function(v) Config.BringRadius = v end, "%d studs")
 
@@ -600,7 +615,7 @@ toggle(pFarm, "Lùi lên cao khi máu thấp", function() return State.SafeMode 
 slider(pFarm, "Lùi khi máu dưới", 0.10, 0.60, 0.05, function() return Config.SafeLow end, function(v) Config.SafeLow = v end, pct)
 
 section(pFarm, "NHIỆM VỤ VÀ PHẠM VI")
-toggle(pFarm, "Auto Quest", function() return State.Quest end, function(v) State.Quest = v end, "Nhận quest bằng tay 1 lần để học")
+toggle(pFarm, "Auto Quest", function() return State.Quest end, function(v) State.Quest = v end, "Đi theo đường tới NPC, chỉ báo nhận khi có QuestEvent xác nhận")
 slider(pFarm, "Bán kính Quanh đây", 50, 800, 10, function() return Config.AroundRadius end, function(v) Config.AroundRadius = v end)
 slider(pFarm, "Đánh quái cao hơn level", 0, 60, 1, function() return Config.LevelMargin end, function(v) Config.LevelMargin = v end)
 
@@ -610,6 +625,75 @@ button(pFarm, "Chẩn đoán và copy", function()
 	Run.diag = diagText()
 	if setclipboard then pcall(setclipboard, Run.diag) end
 end)
+
+-- ===== Tab Shop =====
+local pShop = newPage("Shop")
+local shopInfo = infoBox(pShop, 64)
+local shopList = makeList(pShop)
+local function isShopNpcName(name)
+	local n = tostring(name or ""):lower()
+	for _, word in ipairs({"shop", "dealer", "merchant", "seller", "blacksmith", "weapon", "fruit", "sword", "gun", "accessory", "style"}) do
+		if n:find(word, 1, true) then return true end
+	end
+	return false
+end
+rebuildShop = function()
+	shopList.clear()
+	local source = workspace:FindFirstChild("NPCs", true) or NPCFolder
+	local found, seen = {}, {}
+	local function addNpc(obj)
+		if obj:IsA("Model") and not seen[obj] and isShopNpcName(obj.Name) then
+			local root = rootOf(obj)
+			if root then
+				seen[obj] = true
+				found[#found + 1] = {model = obj, root = root, name = obj.Name}
+			end
+		end
+	end
+	if source then
+		for _, obj in ipairs(source:GetDescendants()) do addNpc(obj) end
+	end
+	if #found == 0 then
+		for _, obj in ipairs(workspace:GetDescendants()) do addNpc(obj) end
+	end
+	table.sort(found, function(a, b) return a.name:lower() < b.name:lower() end)
+	shopInfo.Text = #found > 0
+		and string.format("Đã tìm thấy %d NPC/cửa hàng đang được tải. Chọn một mục để đi bộ tới gần; thao tác mua vẫn thực hiện trong giao diện game.", #found)
+		or "Chưa tìm thấy NPC cửa hàng trong vùng đã tải. Hãy đứng gần khu vực shop rồi quét lại."
+	shopList.head("CỬA HÀNG ĐANG CÓ")
+	for _, entry in ipairs(found) do
+		local distance = hrp() and math.floor((entry.root.Position - hrp().Position).Magnitude) or -1
+		shopList.item(string.format("%s  •  %s studs", entry.name, distance >= 0 and tostring(distance) or "?"), function()
+			task.spawn(function()
+				local root = entry.model.Parent and rootOf(entry.model)
+				if not root then toast("NPC không còn được tải") return end
+				local destination = root.Position + root.CFrame.LookVector * 5
+				toast(walkToQuestNpc(destination, true) and ("Đã tới gần " .. entry.name) or ("Không tìm được đường tới " .. entry.name))
+			end)
+		end)
+	end
+	if #found == 0 then shopList.item("Không tìm thấy shop đã nạp", function() end) end
+end
+button(pShop, "Quét lại cửa hàng", function() rebuildShop() end)
+section(pShop, "GHI CHÚ")
+infoBox(pShop, 62).Text = "Tab Shop tự dò NPC cửa hàng đang hiện diện. Không tự mua vật phẩm và không gửi lệnh shop chưa được xác minh."
+
+-- ===== Tab Fruit / ESP =====
+local pFruit = newPage("Fruit/ESP")
+local fruitInfo = infoBox(pFruit, 68)
+section(pFruit, "ĐÁNH DẤU MỤC TIÊU")
+toggle(pFruit, "ESP quái", function() return State.ESP end, function(v) State.ESP = v end, "Tên, level, HP và khoảng cách")
+toggle(pFruit, "ESP trái cây", function() return State.FruitESP end, function(v)
+	State.FruitESP = v
+	if refreshFruitESP then refreshFruitESP() end
+end, "Tìm đối tượng có tên/thuộc tính Fruit trong Workspace")
+slider(pFruit, "Tầm ESP", 100, 3000, 50, function() return Config.EspRange end, function(v) Config.EspRange = v end, "%d studs")
+section(pFruit, "FRUIT TRACKER")
+button(pFruit, "Quét trái cây ngay", function()
+	if refreshFruitESP then refreshFruitESP() end
+	fruitInfo.Text = string.format("Đã phát hiện %d đối tượng trái cây trong tầm ESP. Bộ dò dùng tên, thuộc tính và thư mục Fruit đang được tải.", Run.fruitCount or 0)
+end)
+fruitInfo.Text = "Bật ESP trái cây để đánh dấu các đối tượng fruit đang được stream vào Workspace."
 
 -- ===== Tab Tele (đảo, NPC, người chơi) =====
 local pTp = newPage("Tele")
@@ -762,11 +846,12 @@ task.spawn(function()
 		local ratio = (h and h.MaxHealth > 0) and h.Health / h.MaxHealth or 0
 		TweenService:Create(hpFill, TweenInfo.new(0.25), {Size = UDim2.fromScale(math.clamp(ratio, 0, 1), 1), BackgroundColor3 = ratio < Config.SafeLow and C.red or C.good}):Play()
 		if win.Visible then
-			local gomText = State.Bring and string.format("Gom: tụ %d/%d  |  không có quyền %d  |  ngoài tầm %d", Run.bring.moved + Run.bring.held, Run.bring.cand, Run.bring.notOwned, Run.bring.far) or "Gom: tắt"
+			local gomText = State.Bring and string.format("Gom: %d/%d  |  không có quyền %d  |  ngoài tầm %d", Run.bring.moved + Run.bring.held, Run.bring.cand, Run.bring.notOwned, Run.bring.far) or "Gom: tắt"
 				farmInfo.Text = string.format("%s\nQuest: %s\nCấp %d  |  Giết %d  |  DPS %d  |  FPS %d\nĐứng %.1f/%.1f studs  |  Trúng %d%%  |  Nhịp x%.2f\n%s", Run.status, Q.last, myLevel(), Run.kills,
 					math.floor(currentDps()), math.floor(fpsAvg), Run.reach, Config.FarmDist, hitRate(), Config.SpeedMul * Run.pace, gomText)
 				if Run.fired > 200 then Run.fired, Run.landed = Run.fired / 2, Run.landed / 2 end   -- tỉ lệ trúng chỉ tính theo đoạn gần đây
 			diagInfo.Text = Run.diag
+			fruitInfo.Text = string.format("Fruit trong tầm: %d  |  ESP quái: %s  |  ESP fruit: %s", Run.fruitCount or 0, State.ESP and "BẬT" or "TẮT", State.FruitESP and "BẬT" or "TẮT")
 		end
 	end
 end)
@@ -775,6 +860,10 @@ end)
 env.FrostFarmUnload = function()
 	Alive = false
 	State.Farm = false
+	State.QuietCombat = false
+	State.FruitESP = false
+	pcall(scanCombatSounds)
+	if refreshFruitESP then pcall(refreshFruitESP) end
 	pcall(restoreCharacterCollisions)
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	for _, c in ipairs(charConns) do pcall(function() c:Disconnect() end) end
