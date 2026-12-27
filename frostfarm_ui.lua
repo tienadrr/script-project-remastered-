@@ -64,14 +64,14 @@ local function draggable(handle, target, onClick, scaleObj)
 end
 
 local W, H
-do
 local function fitSize()
 	local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(800, 450)
-	local s = Config.UIScale
-	return math.floor(math.min(470, (vp.X - 16) / s)), math.floor(math.min(312, (vp.Y - 70) / s))
+	local s = math.clamp(Config.UIScale, 0.6, 1.2)
+	local width = math.max(220, math.floor(math.min(470, (vp.X - 24) / s)))
+	local height = math.max(200, math.floor(math.min(312, (vp.Y - 96) / s)))
+	return width, height
 end
 W, H = fitSize()
-end
 local RAIL = 92
 local winOpen = true
 
@@ -86,14 +86,18 @@ mk("UIGradient", {Color = ColorSequence.new({
 local winScale = mk("UIScale", {Scale = Config.UIScale}, win)
 
 -- Ray trái + thanh trượt chỉ tab đang chọn
-local rail = mk("Frame", {BackgroundColor3 = C.side, Size = UDim2.new(0, RAIL, 1, 0), BorderSizePixel = 0, ZIndex = 32}, win)
+local rail = mk("Frame", {BackgroundColor3 = C.side, Size = UDim2.new(0, RAIL, 1, 0), BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 32}, win)
 mk("UIGradient", {Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 40, 60)),
 	ColorSequenceKeypoint.new(1, Color3.fromRGB(13, 21, 35)),
 }), Rotation = 90}, rail)
 mk("Frame", {Position = UDim2.new(1, -1, 0, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = WHITE, BackgroundTransparency = 0.91, BorderSizePixel = 0, ZIndex = 33}, rail)
 local railInd = round(mk("Frame", {Position = UDim2.fromOffset(8, 52), Size = UDim2.new(1, -16, 0, 36), BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 33}, rail), 9)
-local topBar = mk("Frame", {Position = UDim2.fromOffset(RAIL, 0), Size = UDim2.new(1, -RAIL, 0, 44), BackgroundTransparency = 1, Active = true, ZIndex = 34}, win)
+local topBar = mk("Frame", {Position = UDim2.fromOffset(RAIL, 0), Size = UDim2.new(1, -RAIL, 0, 44), BackgroundColor3 = Color3.fromRGB(31, 48, 69), BackgroundTransparency = 0.12, Active = true, ZIndex = 34}, win)
+mk("UIGradient", {Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(38, 61, 87)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 34, 53)),
+}), Rotation = 0}, topBar)
 mk("Frame", {Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = WHITE, BackgroundTransparency = 0.91, BorderSizePixel = 0, ZIndex = 34}, topBar)
 local paneTitle = mk("TextLabel", {Position = UDim2.fromOffset(15, 0), Size = UDim2.new(0.6, 0, 1, 0), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "Farm", TextColor3 = C.text, TextSize = 17, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 35}, topBar)
 do
@@ -170,7 +174,38 @@ local function showWin(v)
 	end
 end
 local function toggleWin() showWin(not winOpen) end
-local function applyUIScale() winScale.Scale = Config.UIScale end
+local function refreshWindowLayout()
+	W, H = fitSize()
+	winScale.Scale = Config.UIScale
+	win.Size = UDim2.fromOffset(W, H)
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(800, 450)
+	local pxW, pxH = W * winScale.Scale, H * winScale.Scale
+	local current = win.AbsolutePosition
+	local centerX = current.X + win.AbsoluteSize.X * 0.5
+	local topY = current.Y
+	centerX = math.clamp(centerX, pxW * 0.5 + 8, vp.X - pxW * 0.5 - 8)
+	topY = math.clamp(topY, 62, math.max(62, vp.Y - pxH - 8))
+	win.Position = UDim2.fromOffset(centerX, topY)
+end
+local function applyUIScale() refreshWindowLayout() end
+
+local viewportConn
+local function watchViewport()
+	if viewportConn then pcall(function() viewportConn:Disconnect() end) end
+	local cam = workspace.CurrentCamera
+	if cam then
+		viewportConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+			task.defer(refreshWindowLayout)
+		end)
+		conns[#conns + 1] = viewportConn
+	end
+end
+watchViewport()
+bind(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+	watchViewport()
+	task.defer(refreshWindowLayout)
+end)
 draggable(pill, pill, toggleWin, pillScale)
 bind(UIS.InputBegan, function(i, gp)
 	if not gp and i.KeyCode == Enum.KeyCode.RightShift then toggleWin() end
@@ -271,14 +306,14 @@ snowLayer = mk("Frame", {
 }, rail)
 
 local CELL = 8 -- smooth bin width (px) for 60fps in Roblox UI
-local COLS = math.ceil(RAIL / CELL) + 1
+local COLS = math.ceil(RAIL / CELL)
 local bank = table.create(COLS, 0)
 local bankFrames = {}
 for i = 1, COLS do
 	local f = mk("Frame", {
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.new(0, (i - 1) * CELL, 1, 0),
-		Size = UDim2.fromOffset(CELL + 2, 0),
+		Size = UDim2.fromOffset(math.min(CELL, RAIL - (i - 1) * CELL), 0),
 		BackgroundColor3 = T.snowTop,
 		BorderSizePixel = 0,
 		ZIndex = 49,
@@ -641,7 +676,7 @@ bind(RunService.RenderStepped, function(rawDt)
 	relaxBank()
 	for i = 1, COLS do
 		local h = bank[i]
-		bankFrames[i].Size = UDim2.fromOffset(CELL + 2, math.max(0, h))
+		bankFrames[i].Size = UDim2.fromOffset(math.min(CELL, RAIL - (i - 1) * CELL), math.max(0, h))
 	end
 
 	-- 3. Active snowball physics
@@ -1238,7 +1273,7 @@ task.spawn(function()
 		TweenService:Create(hpFill, TweenInfo.new(0.25), {Size = UDim2.fromScale(math.clamp(ratio, 0, 1), 1), BackgroundColor3 = ratio < Config.SafeLow and C.red or C.good}):Play()
 		if win.Visible then
 			local gomText = State.Bring and string.format("Gom: tụ %d/%d  |  không quyền %d  |  giành %d", Run.bring.moved + Run.bring.held, Run.bring.cand, Run.bring.notOwned, Run.claimed) or "Gom: tắt"
-				farmInfo.Text = string.format("%s\nCấp %d  |  Giết %d  |  DPS %d  |  FPS %d\nĐứng %.1f/%.1f studs  |  Trúng %d%%  |  Nhịp x%.2f\n%s", Run.status, myLevel(), Run.kills,
+				farmInfo.Text = string.format("%s\nQuest: %s\nCấp %d  |  Giết %d  |  DPS %d  |  FPS %d\nĐứng %.1f/%.1f studs  |  Trúng %d%%  |  Nhịp x%.2f\n%s", Run.status, Q.last, myLevel(), Run.kills,
 					math.floor(currentDps()), math.floor(fpsAvg), Run.reach, Config.FarmDist, hitRate(), Config.SpeedMul * Run.pace, gomText)
 				if Run.fired > 200 then Run.fired, Run.landed = Run.fired / 2, Run.landed / 2 end   -- tỉ lệ trúng chỉ tính theo đoạn gần đây
 			diagInfo.Text = Run.diag
