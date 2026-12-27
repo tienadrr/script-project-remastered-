@@ -66,23 +66,23 @@ end
 local W, H
 local function fitSize()
 	local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(800, 450)
-	local s = math.clamp(Config.UIScale, 0.6, 1.2)
-	local width = math.min(470, math.max(180, math.floor((vp.X - 16) / s)))
-	local height = math.min(312, math.max(160, math.floor((vp.Y - 92) / s)))
+	local scale = math.clamp(Config.UIScale, 0.6, 1.2)
+	local width = math.min(520, math.max(220, math.floor((vp.X - 20) / scale)))
+	local height = math.min(356, math.max(184, math.floor((vp.Y - 92) / scale)))
 	return width, height
 end
 W, H = fitSize()
-local RAIL = math.clamp(math.floor(W * 0.205), 72, 92)
+local RAIL = math.clamp(math.floor(W * 0.19), 78, 100)
 local winOpen = true
 
 local win = mk("Frame", {BackgroundColor3 = C.bg, Size = UDim2.fromOffset(W, H), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 70), ClipsDescendants = true, BorderSizePixel = 0, ZIndex = 30}, gui)
-round(win, 16)
-stroke(win, 0.72, 1)
+round(win, 18)
+stroke(win, 0.58, 1.25, Color3.fromRGB(116, 169, 214))
 mk("UIGradient", {Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(37, 57, 82)),
-	ColorSequenceKeypoint.new(0.52, Color3.fromRGB(24, 38, 58)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(17, 26, 42)),
-}), Rotation = 128}, win)
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(39, 61, 88)),
+	ColorSequenceKeypoint.new(0.48, Color3.fromRGB(24, 39, 60)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(14, 23, 39)),
+}), Rotation = 132}, win)
 local winScale = mk("UIScale", {Scale = Config.UIScale}, win)
 
 -- Ray trái + thanh trượt chỉ tab đang chọn
@@ -92,8 +92,9 @@ mk("UIGradient", {Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(1, Color3.fromRGB(13, 21, 35)),
 }), Rotation = 90}, rail)
 mk("Frame", {Position = UDim2.new(1, -1, 0, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = WHITE, BackgroundTransparency = 0.91, BorderSizePixel = 0, ZIndex = 33}, rail)
-local railInd = round(mk("Frame", {Position = UDim2.fromOffset(8, 52), Size = UDim2.new(1, -16, 0, 36), BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 33}, rail), 9)
-local topBar = mk("Frame", {Position = UDim2.fromOffset(RAIL, 0), Size = UDim2.new(1, -RAIL, 0, 44), BackgroundColor3 = Color3.fromRGB(31, 48, 69), BackgroundTransparency = 0.12, Active = true, ZIndex = 34}, win)
+local railInd = round(mk("Frame", {Position = UDim2.fromOffset(7, 54), Size = UDim2.new(1, -14, 0, 38), BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 33}, rail), 11)
+stroke(railInd, 0.76, 1, C.accent)
+local topBar = mk("Frame", {Position = UDim2.fromOffset(RAIL, 0), Size = UDim2.new(1, -RAIL, 0, 44), BackgroundColor3 = Color3.fromRGB(35, 55, 79), BackgroundTransparency = 0.08, Active = true, ZIndex = 34}, win)
 mk("UIGradient", {Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(0, Color3.fromRGB(38, 61, 87)),
 	ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 34, 53)),
@@ -248,7 +249,7 @@ local function selectTab(name)
 		t.page.frame.Visible = on
 		if on then
 			paneTitle.Text = n
-			tw(railInd, 0.22, {Position = UDim2.fromOffset(8, 52 + (t.idx - 1) * 38)}, Enum.EasingStyle.Quint)
+			tw(railInd, 0.22, {Position = UDim2.fromOffset(7, 54 + (t.idx - 1) * 40)}, Enum.EasingStyle.Quint)
 			t.page.frame.CanvasPosition = Vector2.new(0, 0)
 			t.page.frame.Position = UDim2.fromOffset(18, 0)   -- trượt vào từ phải
 			tw(t.page.frame, 0.24, {Position = UDim2.fromOffset(0, 0)}, Enum.EasingStyle.Quint)
@@ -257,9 +258,9 @@ local function selectTab(name)
 	if name == "Tele" and rebuildTeleport then rebuildTeleport() end
 end
 local function newPage(name)
-	local sf = mk("ScrollingFrame", {BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.WhenScrollable, Active = true, ClipsDescendants = true, ScrollBarThickness = 3, ScrollBarImageColor3 = WHITE, ScrollBarImageTransparency = 0.84, Visible = false, ZIndex = 32}, content)
-	mk("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, sf)
-	mk("UIPadding", {PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 30), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 14)}, sf)
+	local sf = mk("ScrollingFrame", {BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.WhenScrollable, Active = true, ClipsDescendants = true, ScrollBarThickness = 3, ScrollBarImageColor3 = Color3.fromRGB(154, 194, 226), ScrollBarImageTransparency = 0.58, Visible = false, ZIndex = 32}, content)
+	mk("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, sf)
+	mk("UIPadding", {PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 24), PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 16)}, sf)
 	local p = {frame = sf, order = 0}
 	function p:next()
 		self.order = self.order + 1
@@ -267,8 +268,8 @@ local function newPage(name)
 	end
 	tabOrder = tabOrder + 1
 	local idx = tabOrder
-	local btn = mk("TextButton", {Text = "", BackgroundTransparency = 1, AutoButtonColor = false, Position = UDim2.fromOffset(8, 52 + (idx - 1) * 38), Size = UDim2.new(1, -16, 0, 36), ZIndex = 36}, rail)
-	local lbl = mk("TextLabel", {Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -36, 1, 0), BackgroundTransparency = 1, Text = name, Font = FONT_BOLD, TextSize = 14, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 37}, btn)
+	local btn = mk("TextButton", {Text = "", BackgroundTransparency = 1, AutoButtonColor = false, Position = UDim2.fromOffset(7, 54 + (idx - 1) * 40), Size = UDim2.new(1, -14, 0, 38), ZIndex = 36}, rail)
+	local lbl = mk("TextLabel", {Position = UDim2.fromOffset(34, 0), Size = UDim2.new(1, -36, 1, 0), BackgroundTransparency = 1, Text = name, Font = FONT_BOLD, TextSize = 13, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 37}, btn)
 	local tint = drawIcon(name, btn)
 	btn.MouseButton1Click:Connect(function() selectTab(name) end)
 	tabs[name] = {page = p, lbl = lbl, tint = tint, idx = idx}
@@ -353,10 +354,10 @@ buildSnowLayer()
 -- ===== Thành phần: thẻ tile, công tắc, thanh trượt, danh sách =====
 local function card(p, h)
 	local f = mk("Frame", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, h), BorderSizePixel = 0, LayoutOrder = p:next(), ZIndex = 33}, p.frame)
-	round(f, 10)
-	stroke(f, 0.91, 1)
-	f.MouseEnter:Connect(function() f.BackgroundColor3 = C.card2 end)
-	f.MouseLeave:Connect(function() f.BackgroundColor3 = C.card end)
+	round(f, 13)
+	stroke(f, 0.86, 1, Color3.fromRGB(105, 139, 174))
+	f.MouseEnter:Connect(function() tw(f, 0.12, {BackgroundColor3 = C.card2}) end)
+	f.MouseLeave:Connect(function() tw(f, 0.16, {BackgroundColor3 = C.card}) end)
 	return f
 end
 local function label(parent, text, size, color, x, y, w, font, align)
@@ -364,26 +365,28 @@ local function label(parent, text, size, color, x, y, w, font, align)
 		TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(x, y), Size = w, ZIndex = 34}, parent)
 end
 local function section(p, text)
-	mk("TextLabel", {BackgroundTransparency = 1, Text = text, Font = FONT_BOLD, TextSize = 12, TextColor3 = C.accent, TextTransparency = 0.2, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Bottom, Size = UDim2.new(1, 0, 0, 22), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
+	local head = mk("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 25), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
+	mk("TextLabel", {BackgroundTransparency = 1, Text = text, Font = FONT_BOLD, TextSize = 11, TextColor3 = C.accent, TextTransparency = 0.08, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, Size = UDim2.new(1, -8, 1, 0), ZIndex = 34}, head)
+	mk("Frame", {AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.accent, BackgroundTransparency = 0.76, BorderSizePixel = 0, ZIndex = 33}, head)
 end
 -- Hộp chữ tự giãn theo nội dung (h là chiều cao tối thiểu)
 local function infoBox(p, h)
-	local l = mk("TextLabel", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, h), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = p:next(), Font = FONT, TextSize = 13, LineHeight = 1.1, TextColor3 = C.text, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "", ZIndex = 33}, p.frame)
-	round(l, 10)
-	stroke(l, 0.91, 1)
-	mk("UIPadding", {PaddingLeft = UDim.new(0, 12), PaddingTop = UDim.new(0, 9), PaddingRight = UDim.new(0, 12), PaddingBottom = UDim.new(0, 9)}, l)
+	local l = mk("TextLabel", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, h), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = p:next(), Font = FONT, TextSize = 13, LineHeight = 1.15, TextColor3 = C.text, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "", ZIndex = 33}, p.frame)
+	round(l, 13)
+	stroke(l, 0.84, 1, Color3.fromRGB(105, 139, 174))
+	mk("UIPadding", {PaddingLeft = UDim.new(0, 14), PaddingTop = UDim.new(0, 11), PaddingRight = UDim.new(0, 14), PaddingBottom = UDim.new(0, 11)}, l)
 	return l
 end
 
 local function toggle(p, text, get, set, hint)
-	local row = card(p, hint and 54 or 42)
-	label(row, text, 14, C.text, 12, hint and 7 or 0, UDim2.new(1, -66, 0, hint and 20 or 42))
-	if hint then label(row, hint, 11, C.sub, 12, 29, UDim2.new(1, -66, 0, 16), FONT) end
-	local sw = round(mk("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = C.off, Size = UDim2.fromOffset(44, 24), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), ZIndex = 35}, row), 12)
-	local knob = round(mk("Frame", {BackgroundColor3 = T.knobOff, Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(3, 3), BorderSizePixel = 0, ZIndex = 36}, sw), 9)
+	local row = card(p, hint and 58 or 46)
+	label(row, text, 14, C.text, 14, hint and 7 or 0, UDim2.new(1, -78, 0, hint and 21 or 46))
+	if hint then label(row, hint, 11, C.sub, 14, 32, UDim2.new(1, -78, 0, 16), FONT) end
+	local sw = round(mk("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = C.off, Size = UDim2.fromOffset(48, 26), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), ZIndex = 35}, row), 13)
+	local knob = round(mk("Frame", {BackgroundColor3 = T.knobOff, Size = UDim2.fromOffset(20, 20), Position = UDim2.fromOffset(3, 3), BorderSizePixel = 0, ZIndex = 36}, sw), 10)
 	local function refresh(anim)
 		local on = get()
-		local pos, col, kc = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3), on and C.good or C.off, on and T.knobOn or T.knobOff
+		local pos, col, kc = on and UDim2.fromOffset(25, 3) or UDim2.fromOffset(3, 3), on and C.good or C.off, on and T.knobOn or T.knobOff
 		if anim then
 			tw(knob, 0.18, {Position = pos, BackgroundColor3 = kc}, Enum.EasingStyle.Back)
 			tw(sw, 0.16, {BackgroundColor3 = col})
@@ -401,9 +404,9 @@ local function toggle(p, text, get, set, hint)
 end
 
 local function button(p, text, fn)
-	local b = mk("TextButton", {Text = text, AutoButtonColor = false, BackgroundColor3 = C.card2, TextColor3 = C.text, Font = FONT_BOLD, TextSize = 14, Size = UDim2.new(1, 0, 0, 40), BorderSizePixel = 0, LayoutOrder = p:next(), ZIndex = 34}, p.frame)
-	round(b, 10)
-	stroke(b, 0.86, 1)
+	local b = mk("TextButton", {Text = text, AutoButtonColor = false, BackgroundColor3 = C.card2, TextColor3 = C.text, Font = FONT_BOLD, TextSize = 13, Size = UDim2.new(1, 0, 0, 44), BorderSizePixel = 0, LayoutOrder = p:next(), ZIndex = 34}, p.frame)
+	round(b, 12)
+	stroke(b, 0.80, 1, Color3.fromRGB(112, 151, 188))
 	b.MouseEnter:Connect(function() tw(b, 0.1, {BackgroundColor3 = C.hover}) end)
 	b.MouseLeave:Connect(function() tw(b, 0.15, {BackgroundColor3 = C.card2}) end)
 	b.MouseButton1Click:Connect(function()
@@ -416,15 +419,15 @@ end
 -- fmt: chuỗi string.format hoặc hàm nhận giá trị trả về chữ hiển thị
 local function slider(p, text, min, max, step, get, set, fmt)
 	fmt = fmt or "%d"
-	local row = card(p, 58)
-	label(row, text, 14, C.text, 12, 6, UDim2.new(0.64, 0, 0, 20))
-	local val = label(row, "", 13, C.accent, 0, 6, UDim2.new(0.36, -12, 0, 20), FONT_BOLD, Enum.TextXAlignment.Right)
-	val.Position = UDim2.new(0.64, 0, 0, 6)
-	local track = round(mk("Frame", {BackgroundColor3 = C.off, Size = UDim2.new(1, -28, 0, 5), Position = UDim2.new(0, 14, 0, 43), BorderSizePixel = 0, ZIndex = 34}, row), 3)
+	local row = card(p, 64)
+	label(row, text, 14, C.text, 14, 7, UDim2.new(0.64, -4, 0, 20))
+	local val = label(row, "", 13, C.accent, 0, 7, UDim2.new(0.36, -14, 0, 20), FONT_BOLD, Enum.TextXAlignment.Right)
+	val.Position = UDim2.new(0.64, 0, 0, 7)
+	local track = round(mk("Frame", {BackgroundColor3 = C.off, Size = UDim2.new(1, -32, 0, 5), Position = UDim2.new(0, 16, 0, 48), BorderSizePixel = 0, ZIndex = 34}, row), 3)
 	local fill = round(mk("Frame", {BackgroundColor3 = C.accent, Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, ZIndex = 35}, track), 2)
 	local knob = round(mk("Frame", {BackgroundColor3 = Color3.fromRGB(238, 243, 248), Size = UDim2.fromOffset(17, 17), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BorderSizePixel = 0, ZIndex = 36}, track), 9)
 	stroke(knob, 0, 2, C.accent)
-	local hit = mk("TextButton", {Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34), Position = UDim2.new(0, 0, 0, -15), ZIndex = 37}, track)
+	local hit = mk("TextButton", {Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 38), Position = UDim2.new(0, 0, 0, -17), ZIndex = 37}, track)
 	local function render()
 		local v = get()
 		local a = math.clamp((v - min) / (max - min), 0, 1)
@@ -461,10 +464,10 @@ local function pct(v) return string.format("%d%%", math.floor(v * 100 + 0.5)) en
 
 -- Danh sách chọn: chỉ tạo mục khi mở, đóng thì huỷ
 local function dropdown(p, text, getOptions, getCurrent, onPick)
-	local holder = round(mk("Frame", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, 42), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = p:next(), ClipsDescendants = true, ZIndex = 34}, p.frame), 10)
+	local holder = round(mk("Frame", {BackgroundColor3 = C.card, Size = UDim2.new(1, 0, 0, 46), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = p:next(), ClipsDescendants = true, ZIndex = 34}, p.frame), 12)
 	stroke(holder, 0.91, 1)
 	mk("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder}, holder)
-	local head = mk("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 42), LayoutOrder = 1, ZIndex = 35}, holder)
+	local head = mk("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 46), LayoutOrder = 1, ZIndex = 35}, holder)
 	head.MouseEnter:Connect(function() holder.BackgroundColor3 = C.card2 end)
 	head.MouseLeave:Connect(function() holder.BackgroundColor3 = C.card end)
 	label(head, text, 14, C.text, 12, 0, UDim2.new(0.42, 0, 1, 0)).ZIndex = 36
@@ -472,7 +475,7 @@ local function dropdown(p, text, getOptions, getCurrent, onPick)
 	cur.Position = UDim2.new(0.42, 0, 0, 0)
 	cur.ZIndex = 36
 	local chev = chevron(head, UDim2.new(1, -20, 0.5, 0), C.sub, 36)
-	local list = mk("ScrollingFrame", {Visible = false, Size = UDim2.new(1, 0, 0, 150), LayoutOrder = 2, BackgroundColor3 = T.ddBg, BorderSizePixel = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3, ScrollBarImageColor3 = WHITE, ScrollBarImageTransparency = 0.84, ZIndex = 35}, holder)
+	local list = mk("ScrollingFrame", {Visible = false, Size = UDim2.new(1, 0, 0, 156), LayoutOrder = 2, BackgroundColor3 = T.ddBg, BorderSizePixel = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, Active = true, ScrollBarThickness = 3, ScrollBarImageColor3 = WHITE, ScrollBarImageTransparency = 0.72, ZIndex = 35}, holder)
 	mk("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, list)
 	mk("UIPadding", {PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4)}, list)
 	local function updateCur() cur.Text = tostring(getCurrent() or "-") end
@@ -491,7 +494,7 @@ local function dropdown(p, text, getOptions, getCurrent, onPick)
 			chev.tint(C.accent, true)
 		for idx, opt in ipairs(getOptions()) do
 			local sel = opt.value == getCurrent()
-			local b = round(mk("TextButton", {Text = "  " .. opt.label, Font = sel and FONT_BOLD or FONT_MED, TextSize = 13, TextColor3 = sel and C.accent or C.sub, TextXAlignment = Enum.TextXAlignment.Left, BackgroundColor3 = C.accent, BackgroundTransparency = sel and 0.84 or 1, AutoButtonColor = false, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 32), LayoutOrder = idx, ZIndex = 36}, list), 7)
+			local b = round(mk("TextButton", {Text = "  " .. opt.label, Font = sel and FONT_BOLD or FONT_MED, TextSize = 13, TextColor3 = sel and C.accent or C.sub, TextXAlignment = Enum.TextXAlignment.Left, BackgroundColor3 = C.accent, BackgroundTransparency = sel and 0.84 or 1, AutoButtonColor = false, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 34), LayoutOrder = idx, ZIndex = 36}, list), 7)
 			b.MouseEnter:Connect(function()
 				if not sel then b.BackgroundColor3, b.BackgroundTransparency, b.TextColor3 = C.card2, 0, C.text end
 			end)
@@ -541,7 +544,7 @@ end
 
 -- ===== Tab Farm =====
 local pFarm = newPage("Farm")
-local farmInfo = infoBox(pFarm, 78)
+local farmInfo = infoBox(pFarm, 88)
 toggle(pFarm, "Auto Farm", function() return State.Farm end, function(v)
 	State.Farm = v
 	if v then currentType = nil else setStatus("Tắt") end
