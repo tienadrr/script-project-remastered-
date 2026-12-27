@@ -129,11 +129,11 @@ local function hum() local c = char(); return c and c:FindFirstChildOfClass("Hum
 local function heldTool() local c = char(); return c and c:FindFirstChildOfClass("Tool") end
 local function myLevel() local v = lp:FindFirstChild("Level"); return (v and tonumber(v.Value)) or 1 end
 
-local C = {   -- bảng màu Mid-Slate Winter
-	bg = Color3.fromRGB(37, 47, 61), side = Color3.fromRGB(32, 41, 54), card = Color3.fromRGB(45, 57, 74),
-	card2 = Color3.fromRGB(53, 67, 87), hover = Color3.fromRGB(53, 67, 87), accent = Color3.fromRGB(120, 178, 218),
-	red = Color3.fromRGB(218, 100, 112), good = Color3.fromRGB(71, 176, 130), text = Color3.fromRGB(229, 235, 242),
-	sub = Color3.fromRGB(154, 168, 186), off = Color3.fromRGB(59, 73, 94), dark = Color3.fromRGB(32, 41, 54),
+local C = {   -- Aurora Frost: navy sâu, băng lam và ánh cực quang
+	bg = Color3.fromRGB(20, 29, 45), side = Color3.fromRGB(15, 23, 37), card = Color3.fromRGB(29, 42, 61),
+	card2 = Color3.fromRGB(39, 58, 82), hover = Color3.fromRGB(48, 73, 99), accent = Color3.fromRGB(112, 207, 235),
+	red = Color3.fromRGB(229, 104, 121), good = Color3.fromRGB(88, 196, 158), text = Color3.fromRGB(235, 243, 250),
+	sub = Color3.fromRGB(160, 179, 199), off = Color3.fromRGB(52, 70, 94), dark = Color3.fromRGB(15, 23, 37),
 	line = Color3.new(1, 1, 1),
 }
 local function mk(class, props, parent)
@@ -286,22 +286,30 @@ end
 
 -- Bộ nhớ quái từng thấy: không phụ thuộc quái đang được stream, dùng để tự qua đảo khi đủ level
 local Known, Unreach, blacklist, bringBad = {}, {}, {}, {}
+local countLoaded
 local function learnMob(m, fromUnloaded)
 	local r = rootOf(m)
 	if r and m:FindFirstChildOfClass("Humanoid") and validPos(r.Position) then
-		local p = r.Position
+		local p, now = r.Position, os.clock()
 		local k = Known[m.Name]
 		if not k then
 			k = {spots = {}, fromUnloaded = fromUnloaded}
 			Known[m.Name] = k
 			if fromUnloaded then Run.learned = Run.learned + 1 end
 		end
-		k.level, k.boss = k.level or mobLevel(m), isBoss(m)
-		local near = false
+		k.level, k.boss, k.lastSeen = mobLevel(m) or k.level, isBoss(m), now
+		local near, nearestSpot, nearestDist = false, nil, math.huge
 		for _, sp in ipairs(k.spots) do
-			if (sp.pos - p).Magnitude < 120 then near = true break end
+			local d = (sp.pos - p).Magnitude
+			if d < nearestDist then nearestSpot, nearestDist = sp, d end
+			if d < 120 then near = true end
 		end
-		if not near and #k.spots < 12 then k.spots[#k.spots + 1] = {pos = p, emptyUntil = 0} end
+		if near and nearestSpot then
+			nearestSpot.lastSeen = now
+			nearestSpot.seen = (nearestSpot.seen or 0) + 1
+		elseif #k.spots < 12 then
+			k.spots[#k.spots + 1] = {pos = p, emptyUntil = 0, lastSeen = now, seen = 1}
+		end
 	end
 end
 -- GIẢ ĐỊNH CHƯA KIỂM CHỨNG: quái xa bị game cất vào Workspace.Unloaded dưới dạng Model có Humanoid; học tên/level/vị trí để Auto theo level biết có quái cấp cao hơn
@@ -331,20 +339,56 @@ end
 local function pickType()
 	if Config.Mode == "Manual" then return Config.TargetName end
 	if Config.Mode == "Boss" then return Config.BossName end
-	local lv, now = myLevel() + Config.LevelMargin, os.clock()
-	local function scan(needQuest)
-		local best, bestLv, lowest, lowestLv
-		for name, k in pairs(Known) do
-			if not k.boss and k.level and (Unreach[name] or 0) < now and (not needQuest or Q.pick(name)) then
-				if k.level <= lv and (not bestLv or k.level > bestLv) then best, bestLv = name, k.level end
-				if not lowestLv or k.level < lowestLv then lowest, lowestLv = name, k.level end
+
+	local lv, now, me = myLevel() + Config.LevelMargin, os.clock(), hrp()
+
+	-- Đang có quest thì giữ đúng loại quái của quest đó, tránh đổi mục tiêu giữa chừng.
+	local activeMob = State.Quest and Q.active and Q.active.mob
+	if type(activeMob) == "string" then
+		local activeData = Known[activeMob]
+		if activeData and not activeData.boss and (not activeData.level or activeData.level <= lv)
+			and (Unreach[activeMob] or 0) < now then
+			return activeMob
+		end
+	end
+
+	-- Đếm quái đang được stream một lần; tránh quét lại toàn bộ Enemies cho từng ứng viên.
+	local loadedByName = {}
+	for m in pairs(mobs) do
+		if alive(m) then loadedByName[m.Name] = (loadedByName[m.Name] or 0) + 1 end
+	end
+
+	local bestName, bestScore
+	for name, k in pairs(Known) do
+		local quest = State.Quest and Q.pick(name) or nil
+		local valid = not k.boss and k.level and k.level <= lv
+			and (Unreach[name] or 0) < now
+			and (not State.Quest or quest ~= nil)
+		if valid then
+			local nearest = math.huge
+			for _, sp in ipairs(k.spots) do
+				if (sp.emptyUntil or 0) < now then
+					local d = me and (sp.pos - me.Position).Magnitude or 0
+					if d < nearest then nearest = d end
+				end
+			end
+			if nearest == math.huge then nearest = 1200 end
+
+			local loaded = math.min(loadedByName[name] or 0, 6)
+			local age = math.max(0, now - (k.lastSeen or now))
+			local fresh = math.max(0, 18 - age / 4)
+			-- Ưu tiên level cao nhưng vừa sức, điểm spawn gần, có quái đang tải và quest hợp lệ.
+			local score = k.level * 1.15 + loaded * 14
+				- math.min(nearest, 1600) * 0.055 + fresh
+			if quest then score = score + 65 end
+			if not bestScore or score > bestScore then
+				bestName, bestScore = name, score
 			end
 		end
-		return best or lowest
 	end
-	-- bật Quest: ưu tiên loại quái có quest nhận được ở cấp hiện tại, không có thì dùng cách chọn cũ
-	if State.Quest then return scan(true) or scan(false) end
-	return scan(false)
+
+	-- Không chọn đại quái vượt cấp khi chưa có mục tiêu hợp lệ.
+	return bestName
 end
 
 local function nearestMob(filter)
@@ -362,7 +406,7 @@ local function nearestMob(filter)
 end
 
 -- Đếm quái cùng loại còn sống đang nạp trong Enemies (quanh một điểm nếu có)
-local function countLoaded(name, centre, radius)
+countLoaded = function(name, centre, radius)
 	local n = 0
 	for m in pairs(mobs) do
 		if m.Name == name and alive(m) then
@@ -1282,13 +1326,17 @@ task.spawn(function()
 end)
 
 -- ===== Noclip / Speed / Jump / AFK =====
-local charParts = {}
+local charParts, charConns = {}, {}
 local function onChar(c)
-	charParts = {}
+	for _, conn in ipairs(charConns) do pcall(function() conn:Disconnect() end) end
+	table.clear(charConns)
+	table.clear(charParts)
+	Run.rev = Run.rev + 1 -- huỷ vòng farm đang tham chiếu nhân vật cũ
+	if not c then return end
 	for _, d in ipairs(c:GetDescendants()) do
 		if d:IsA("BasePart") then charParts[#charParts + 1] = d end
 	end
-	bind(c.DescendantAdded, function(d)
+	charConns[#charConns + 1] = c.DescendantAdded:Connect(function(d)
 		if d:IsA("BasePart") then charParts[#charParts + 1] = d end
 	end)
 end
