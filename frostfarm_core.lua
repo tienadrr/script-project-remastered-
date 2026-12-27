@@ -1327,7 +1327,15 @@ end)
 
 -- ===== Noclip / Speed / Jump / AFK =====
 local charParts, charConns = {}, {}
+local collisionCache = setmetatable({}, {__mode = "k"})
+local function restoreCharacterCollisions()
+	for part, original in pairs(collisionCache) do
+		if part.Parent then pcall(function() part.CanCollide = original end) end
+		collisionCache[part] = nil
+	end
+end
 local function onChar(c)
+	restoreCharacterCollisions()
 	for _, conn in ipairs(charConns) do pcall(function() conn:Disconnect() end) end
 	table.clear(charConns)
 	table.clear(charParts)
@@ -1343,14 +1351,23 @@ end
 if lp.Character then onChar(lp.Character) end
 bind(lp.CharacterAdded, onChar)
 bind(RunService.Stepped, function()
-	if State.Noclip or State.Farm or State.TpNoclip then
-		for i = #charParts, 1, -1 do
-			local p = charParts[i]
-			if p.Parent then
+	local noclipNow = State.Noclip or State.Farm or State.TpNoclip
+	for i = #charParts, 1, -1 do
+		local p = charParts[i]
+		if p.Parent then
+			if noclipNow then
+				if collisionCache[p] == nil then collisionCache[p] = p.CanCollide end
 				if p.CanCollide then p.CanCollide = false end
 			else
-				table.remove(charParts, i)
+				local original = collisionCache[p]
+				if original ~= nil then
+					p.CanCollide = original
+					collisionCache[p] = nil
+				end
 			end
+		else
+			collisionCache[p] = nil
+			table.remove(charParts, i)
 		end
 	end
 end)
