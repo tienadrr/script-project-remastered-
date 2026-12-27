@@ -597,7 +597,7 @@ toggle(pFarm, "Tự chỉnh nhịp đánh", function() return State.AutoPace end
 	State.AutoPace = v
 	Run.pace = 1
 end, "Trúng ít thì chậm lại, trúng đều thì nhanh lên")
-slider(pFarm, "Nhịp đánh (theo cooldown game)", 1, 1.6, 0.05, function() return Config.SpeedMul end, function(v) Config.SpeedMul = math.max(1, v) end, "x%.2f")
+slider(pFarm, "Khoảng cách đòn mục tiêu", 0.1, 0.5, 0.02, function() return Config.AttackInterval end, function(v) Config.AttackInterval = math.clamp(v, 0.1, 0.5) end, "%.2fs")
 toggle(pFarm, "Giảm tiếng đòn đánh", function() return State.QuietCombat end, function(v) State.QuietCombat = v end, "Chỉ giảm âm thanh vũ khí/đòn đánh của nhân vật")
 
 section(pFarm, "GOM QUÁI")
@@ -847,8 +847,8 @@ task.spawn(function()
 		TweenService:Create(hpFill, TweenInfo.new(0.25), {Size = UDim2.fromScale(math.clamp(ratio, 0, 1), 1), BackgroundColor3 = ratio < Config.SafeLow and C.red or C.good}):Play()
 		if win.Visible then
 			local gomText = State.Bring and string.format("Gom: %d/%d  |  không có quyền %d  |  ngoài tầm %d", Run.bring.moved + Run.bring.held, Run.bring.cand, Run.bring.notOwned, Run.bring.far) or "Gom: tắt"
-				farmInfo.Text = string.format("%s\nQuest: %s\nCấp %d  |  Giết %d  |  DPS %d  |  FPS %d\nĐứng %.1f/%.1f studs  |  Trúng %d%%  |  Nhịp x%.2f\n%s", Run.status, Q.last, myLevel(), Run.kills,
-					math.floor(currentDps()), math.floor(fpsAvg), Run.reach, Config.FarmDist, hitRate(), Config.SpeedMul * Run.pace, gomText)
+				farmInfo.Text = string.format("%s\nQuest: %s\nCấp %d  |  Giết %d  |  DPS %d  |  FPS %d\nĐứng %.1f/%.1f studs  |  Trúng %d%%  |  Nhịp %.2fs\n%s", Run.status, Q.last, myLevel(), Run.kills,
+					math.floor(currentDps()), math.floor(fpsAvg), Run.reach, Config.FarmDist, hitRate(), Run.attackGap or Config.AttackInterval, gomText)
 				if Run.fired > 200 then Run.fired, Run.landed = Run.fired / 2, Run.landed / 2 end   -- tỉ lệ trúng chỉ tính theo đoạn gần đây
 			diagInfo.Text = Run.diag
 			fruitInfo.Text = string.format("Fruit trong tầm: %d  |  ESP quái: %s  |  ESP fruit: %s", Run.fruitCount or 0, State.ESP and "BẬT" or "TẮT", State.FruitESP and "BẬT" or "TẮT")
