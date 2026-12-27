@@ -1264,6 +1264,7 @@ end)
 env.FrostFarmUnload = function()
 	Alive = false
 	State.Farm = false
+	pcall(restoreCharacterCollisions)
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	for _, c in ipairs(charConns) do pcall(function() c:Disconnect() end) end
 	table.clear(charConns)
