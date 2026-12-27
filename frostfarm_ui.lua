@@ -587,7 +587,6 @@ toggle(pFarm, "Gom quái", function() return State.Bring end, function(v)
 	State.Bring = v
 	if v and not isnetworkowner then toast("Executor thiếu isnetworkowner: gom quái sẽ không chạy") end
 end, "Kéo quái cùng loại về một điểm")
-toggle(pFarm, "Giành quyền quái", function() return State.Claim end, function(v) State.Claim = v end, "Nhảy sát quái chưa nghe lời rồi quay lại")
 toggle(pFarm, "Quét điểm spawn", function() return State.Sweep end, function(v) State.Sweep = v end, "Ghé điểm spawn khác khi thiếu quái")
 slider(pFarm, "Bán kính gom", 50, 500, 10, function() return Config.BringRadius end, function(v) Config.BringRadius = v end, "%d studs")
 
@@ -779,7 +778,6 @@ env.FrostFarmUnload = function()
 	table.clear(charConns)
 	for m in pairs(esp) do espClear(m) end
 	pcall(function() targetHl:Destroy() end)
-	pcall(function() if waterPart then waterPart:Destroy() end end)
 	applyRender(false)
 	pcall(setLowGfx, false)
 	pcall(spectate, nil)
