@@ -54,8 +54,8 @@ local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 local Config = {
 	TweenSpeed = 160, FarArea = 350, FastHop = true,                                        -- CHƯA TINH CHỈNH
 	FarmDist = 4.5, FarmHeight = 7.5, FarmDistMin = 3, ReachStep = 1,                           -- tầm đứng cách quái: CHƯA TINH CHỈNH, tự canh khi bật "Tự canh tầm đánh"
-	SpeedMul = 1.0, DefaultM1Gap = 0.5, UseComboGap = true, KillTimeout = 25, StuckTime = 5,
-	LevelMargin = 0, AroundRadius = 250, YLimit = 30000,                                    -- Galley Captain trong dump ở Y=130687
+	SpeedMul = 1.0, AttackInterval = 0.1, DefaultM1Gap = 0.1, UseComboGap = true, KillTimeout = 25, StuckTime = 5,
+	LevelMargin = 0, AroundRadius = 250, YLimit = 200000,                                   -- cho phép học cả spawn ở cao độ lớn
 	BringRadius = 350, BringMax = 8, BringMin = 3, SweepMaxDist = 600, SweepGap = 8,
 	DodgeHp = 0.60, DodgeCooldown = 1.5,                                                    -- DodgeCooldown CHƯA BIẾT giá trị thật của game
 	UIScale = isMobile and 0.85 or 1,
@@ -66,19 +66,19 @@ local Config = {
 	Mode = "Level", TargetName = nil, BossName = nil,
 }
 local State = {
-	Farm = false, Quest = true, SafeMode = false, Noclip = false, ESP = false, Speed = false, InfJump = false,
+	Farm = false, Quest = true, QuestWalking = false, SafeMode = false, Noclip = false, ESP = false, Speed = false, InfJump = false,
 	AutoStat = false, Bring = true, Highlight = true, HideFx = true, LowGfx = false, NoRender = false, TpNoclip = false,
 	AutoDodge = false, AutoReach = true, AutoPace = true, Sweep = true, Snow = true,
 	FruitESP = false, QuietCombat = true,
 	Skill = {Z = false, X = false, C = false, V = false},
 }
-local Run = {kills = 0, status = "Tắt", statsText = "Chưa đọc", info = nil, tpFails = 0, lastFail = "chưa có",
+local Run = {kills = 0, status = "Tắt", statsText = "Chưa đọc", info = nil, tpFails = 0, lastFail = "chưa có", attackGap = 0.1,
 	dmg = {}, brought = 0, pendingToast = nil, diag = "Bấm 'Chẩn đoán' khi farm bị kẹt", fruitCount = 0,
 	reach = 0, rev = 0, pace = 1, goodReach = 0, learned = 0, paceFired = 0, paceLanded = 0, fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
 
 -- ===== Lưu / nạp =====
 local SAVE_FILE = "FrostFarm.json"
-local SAVE_CFG = {"TweenSpeed", "SpeedMul", "FarArea", "LevelMargin", "AroundRadius", "BringRadius", "BringMax", "WalkSpeed",
+local SAVE_CFG = {"TweenSpeed", "AttackInterval", "FarArea", "LevelMargin", "AroundRadius", "BringRadius", "BringMax", "WalkSpeed",
 	"SafeLow", "SafeHigh", "EspRange", "FpsCap", "Mode", "TargetName", "BossName", "TeleportMode", "StatChoice",
 	"FarmDist", "FarmHeight", "BringMin", "DodgeHp", "DodgeCooldown", "UIScale", "DodgeKey"}
 local SAVE_ST = {"Quest", "Noclip", "ESP", "Speed", "InfJump", "AutoStat", "Bring", "Highlight",
@@ -115,7 +115,8 @@ State.Quest, State.Bring, State.Sweep = true, true, true
 State.AutoReach, State.AutoPace, State.Snow = true, true, true
 -- Không cho nhịp đánh xuống thấp hơn cooldown game báo về.
 local function clampCfg()
-	Config.SpeedMul = math.clamp(Config.SpeedMul, 1, 2)
+	Config.SpeedMul = 1
+	Config.AttackInterval = math.clamp(Config.AttackInterval, 0.1, 0.5)
 	Config.FarmDist = math.clamp(Config.FarmDist, Config.FarmDistMin, 18)
 	Config.FarmHeight = math.clamp(Config.FarmHeight, 0, 16)
 	Config.BringMin = math.clamp(math.floor(Config.BringMin), 1, 8)
@@ -211,7 +212,7 @@ end
 -- Dump: QuestRequest:InvokeServer("StartQuest", {Number = số thứ tự trong danh sách quest, Table = tên bảng quest}) trả "Accepted" hoặc "LevelTooLow".
 -- QuestEvent gửi "Start" / "Update" / "Complete" / "Abandon"; "Complete" tự đến khi đủ số quái (dump không có lệnh trả quest riêng).
 -- Bảng quest (LevelReq, Task = {tên quái = số lượng}) đọc từ ReplicatedStorage.QuestData và Modules.Quests của chính game, không chép tay.
-local Q = {byMob = {}, active = nil, nextTry = 0, busy = false, last = "chưa gửi", lastAbandon = -100, lastName = nil, loaded = 0, lastEventAt = 0}
+local Q = {byMob = {}, active = nil, nextTry = 0, busy = false, eventReady = false, last = "chưa gửi", lastAbandon = -100, lastName = nil, loaded = 0, lastEventAt = 0}
 -- Toạ độ NPC có trong dump (ctx npc=...@3m lúc StartQuest). Chỉ dùng để thử lại khi server không trả "Accepted"; CHƯA BIẾT server có kiểm tra khoảng cách hay không.
 Q.npc = {BanditQuest1 = Vector3.new(1059, 17, 1550), MarineQuest = Vector3.new(-2709, 23, 2105),
 	JungleQuest = Vector3.new(-1598, 36, 153), BuggyQuest1 = Vector3.new(-1141, 4, 3832)}
@@ -312,8 +313,9 @@ function Q.pick(mob)
 	return best
 end
 
-local qEvent = Remotes:FindFirstChild("QuestEvent")
-if qEvent and qEvent:IsA("RemoteEvent") then
+local function attachQuestEvent(qEvent)
+	if Q.eventReady or not (qEvent and qEvent:IsA("RemoteEvent")) then return end
+	Q.eventReady = true
 	bind(qEvent.OnClientEvent, function(kind, data)
 		if kind == "Start" and type(data) == "table" then
 			Q.lastEventAt = os.clock()
@@ -348,6 +350,10 @@ if qEvent and qEvent:IsA("RemoteEvent") then
 		end
 	end)
 end
+attachQuestEvent(Remotes:FindFirstChild("QuestEvent"))
+bind(Remotes.ChildAdded, function(child)
+	if child.Name == "QuestEvent" then attachQuestEvent(child) end
+end)
 
 -- Bộ nhớ quái từng thấy: không phụ thuộc quái đang được stream, dùng để tự qua đảo khi đủ level
 local Known, Unreach, blacklist, bringBad = {}, {}, {}, {}
@@ -584,7 +590,7 @@ local function reach(pos)
 end
 
 -- Đi bộ theo đường tới NPC; không lấy CFrame teleport làm bằng chứng đã tới gần.
-local function walkToQuestNpc(position, standalone)
+local function walkToQuestNpcImpl(position, standalone)
 	local h, me = hum(), hrp()
 	if not (h and me and typeof(position) == "Vector3") then return false end
 	local function allowed()
@@ -651,6 +657,18 @@ local function walkToQuestNpc(position, standalone)
 	end
 	current = hrp()
 	return allowed() and current ~= nil and (current.Position - destination).Magnitude <= 10
+end
+
+local function walkToQuestNpc(position, standalone)
+	if State.QuestWalking then return false end
+	State.QuestWalking = true
+	local ok, arrived = pcall(walkToQuestNpcImpl, position, standalone)
+	State.QuestWalking = false
+	if not ok then
+		Run.lastFail = "Quest path error: " .. tostring(arrived)
+		return false
+	end
+	return arrived == true
 end
 
 -- Đến gần NPC của quest trước, chỉ gửi StartQuest sau khi đã xác nhận đứng đủ gần.
@@ -820,7 +838,7 @@ local function attack()
 	local tool = heldTool() or equipCombat()
 	if not tool or tool:GetAttribute("SkillBusy") or tool:GetAttribute("UsingSkill") then return end
 	hookToolConfig(tool)
-	local gap = Config.DefaultM1Gap
+	local gap = Config.AttackInterval
 	if tool.Name == "Combat" then
 		local remote = tool:FindFirstChild("RemoteEvent")
 		if not remote then return end
@@ -828,10 +846,10 @@ local function attack()
 		remote:FireServer(M1.name, combo)
 		if M1.gaps then
 			local reported = tonumber(M1.gaps[combo] or M1.gaps[1])
-			if reported and reported > 0 then gap = reported end
+			if reported and reported > 0 then gap = math.max(Config.AttackInterval, reported) end
 		end
 		if combo == 4 and Config.UseComboGap and M1.comboGap then
-			gap = gap + math.max(0, tonumber(M1.comboGap) or 0)
+			gap = math.max(Config.AttackInterval, gap + math.max(0, tonumber(M1.comboGap) or 0))
 		end
 	else
 		pcall(function() tool:Activate() end)
@@ -842,14 +860,15 @@ local function attack()
 		local attempts = Run.fired - Run.paceFired
 		local rate = (Run.landed - Run.paceLanded) / math.max(1, attempts)
 		if rate < 0.65 then
-			Run.pace = math.min(1.6, math.max(1, Run.pace * 1.08))
-		elseif rate > 0.9 then
-			Run.pace = math.max(1, Run.pace * 0.96)
+			Run.pace = math.min(1.25, math.max(1, Run.pace * 1.04))
+		else
+			Run.pace = math.max(1, Run.pace * 0.85)
 		end
 		Run.paceFired, Run.paceLanded = Run.fired, Run.landed
 	end
-	-- Respect the attack interval reported by the game; never send a faster bypass.
-	nextHit = now + math.max(0.05, gap) * math.max(1, Config.SpeedMul) * math.max(1, Run.pace)
+	-- 0.1s is the requested target; the server-reported cooldown remains the hard floor.
+	Run.attackGap = math.max(Config.AttackInterval, gap) * math.max(1, Config.SpeedMul) * math.max(1, Run.pace)
+	nextHit = now + Run.attackGap
 end
 
 -- Skill: Z có sẵn chuỗi từ remote spy; skill khác học bằng cách bạn dùng tay 1 lần rồi script phát lại
@@ -1391,7 +1410,14 @@ local function farmStep()
 		return
 	end
 	if name ~= currentType then currentType = name end
-	if State.Quest then Q.ensure(name) end   -- có cooldown trong Q.ensure; tự nhận lại khi QuestEvent báo Complete / Abandon
+	if State.Quest then
+		Q.ensure(name)
+		if Q.busy then
+			setStatus("Đang đến NPC nhận quest")
+			task.wait(0.1)
+			return
+		end
+	end
 	if State.Bring and State.Sweep and sweepForMobs(name, mob) then return end   -- đã dịch chuyển: chọn lại mục tiêu ở vòng sau
 
 	local er, eh = rootOf(mob), mob:FindFirstChildOfClass("Humanoid")
@@ -1607,7 +1633,7 @@ end
 if lp.Character then onChar(lp.Character) end
 bind(lp.CharacterAdded, onChar)
 bind(RunService.Stepped, function()
-	local noclipNow = State.Noclip or State.Farm or State.TpNoclip
+	local noclipNow = not State.QuestWalking and (State.Noclip or State.Farm or State.TpNoclip)
 	for i = #charParts, 1, -1 do
 		local p = charParts[i]
 		if p.Parent then
@@ -1994,17 +2020,19 @@ local function diagText()
 	local unl = workspace:FindFirstChild("Unloaded")
 	local b = Run.bring
 	local qa = Q.active and string.format("%s %s/%s", tostring(Q.active.mob), tostring(Q.active.progress), tostring(Q.active.need)) or "không"
+	local gameGap = tonumber(M1.gaps and (M1.gaps[1] or M1.gaps[2])) or Config.DefaultM1Gap
+	local actualGap = math.max(Config.AttackInterval, gameGap) * math.max(1, Config.SpeedMul) * math.max(1, Run.pace)
 	return table.concat({
 		string.format("Cấp %d | chế độ %s | chọn: %s (Lv %s)", myLevel(), Config.Mode, tostring(name), tostring(k and k.level)),
 		string.format("Quái loại này: %d đang tải, %d còn sống, %d điểm spawn nhớ", loaded, aliveN, k and #k.spots or 0),
 		"Đang bỏ qua: " .. (#un > 0 and table.concat(un, ", ") or "không"),
 		string.format("Quest: %s | đang làm: %s | bảng quest nạp %d loại quái", Q.last, qa, Q.loaded),
-		string.format("QuestEvent: %s", Q.lastEventAt > 0 and (string.format("%.1fs trước", os.clock() - Q.lastEventAt)) or "chưa nhận được"),
+		string.format("QuestEvent: %s | listener=%s", Q.lastEventAt > 0 and (string.format("%.1fs trước", os.clock() - Q.lastEventAt)) or "chưa nhận được", Q.eventReady and "sẵn sàng" or "chưa nạp"),
 		string.format("TP thất bại liên tiếp: %d | lần cuối: %s", Run.tpFails, Run.lastFail),
 		string.format("Zone=%s Lock=%s CanSet=%s Sea=%s", tostring(lp:GetAttribute("CurrentZone")), tostring(lp:GetAttribute("ZoneLocked")), tostring(lp:GetAttribute("CanSetZone")), tostring(lp:GetAttribute("SeaLoading"))),
 		string.format("Streaming=%s | Unloaded=%s | isnetworkowner=%s", tostring(workspace.StreamingEnabled), tostring(unl and #unl:GetChildren() or "không có"), tostring(isnetworkowner ~= nil)),
 		"Unloaded gồm: " .. unloadedSummary(),
-		string.format("Config đòn: %s | gap1=%s | nhịp x%.2f", M1.seen and "đã đọc" or "chưa đọc, dùng 0.5s", tostring(M1.gaps and M1.gaps[1]), Config.SpeedMul),
+		string.format("Đòn: mục tiêu %.2fs | game %.2fs | thực tế %.2fs", Config.AttackInterval, gameGap, actualGap),
 		string.format("Tầm đánh: đang %.1f / cấu hình %.1f studs | cao %.1f | trúng thật %d%% (%d/%d)", Run.reach, Config.FarmDist, Config.FarmHeight, hitRate(), Run.landed, Run.fired),
 		string.format("Gom lần cuối: ứng viên %d, vừa kéo %d, đã tụ sẵn %d, không có quyền %d, quá bán kính %d | quét spawn %d lần", b.cand, b.moved, b.held, b.notOwned, b.far, Run.sweeps),
 		string.format("Né: %s | cách bấm gần nhất: %s | đã bấm %d, lỗi %d", Dodge.how, Dodge.method, Dodge.count, Dodge.fails),
