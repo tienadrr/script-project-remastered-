@@ -216,7 +216,7 @@ end)
 
 -- Tab: icon vẽ bằng frame (font Gotham không có ❄ ⚡ ⌖ ⚙)
 local tabs, tabOrder = {}, 0
-local rebuildTeleport, rebuildShop, refreshFruitESP
+local rebuildTeleport, rebuildShop
 local function drawIcon(kind, parent)
 	local root = mk("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 11, 0.5, 0), Size = UDim2.fromOffset(18, 18), BackgroundTransparency = 1, ZIndex = 37}, parent)
 	local parts, strokes = {}, {}
