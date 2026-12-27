@@ -65,14 +65,14 @@ local Config = {
 	Mode = "Level", TargetName = nil, BossName = nil,
 }
 local State = {
-	Farm = false, Quest = false, SafeMode = false, Noclip = false, ESP = false, Speed = false, InfJump = false,
-	AutoStat = false, Bring = false, Highlight = true, HideFx = true, LowGfx = false, NoRender = false, TpNoclip = false,
-	AutoDodge = false, AutoReach = true, AutoPace = true, Claim = true, Sweep = true, Snow = true, WalkOnWater = true,
+	Farm = false, Quest = true, SafeMode = false, Noclip = false, ESP = false, Speed = false, InfJump = false,
+	AutoStat = false, Bring = true, Highlight = true, HideFx = true, LowGfx = false, NoRender = false, TpNoclip = false,
+	AutoDodge = false, AutoReach = true, AutoPace = true, Sweep = true, Snow = true,
 	Skill = {Z = false, X = false, C = false, V = false},
 }
 local Run = {kills = 0, status = "Tắt", statsText = "Chưa đọc", info = nil, tpFails = 0, lastFail = "chưa có",
 	dmg = {}, brought = 0, pendingToast = nil, diag = "Bấm 'Chẩn đoán' khi farm bị kẹt",
-	reach = 0, rev = 0, pace = 1, goodReach = 0, claimed = 0, learned = 0, waterInfo = "chưa dò", paceFired = 0, paceLanded = 0, lastClaim = 0, claimFail = setmetatable({}, {__mode = "k"}), claimAt = setmetatable({}, {__mode = "k"}), fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
+	reach = 0, rev = 0, pace = 1, goodReach = 0, learned = 0, paceFired = 0, paceLanded = 0, fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
 
 -- ===== Lưu / nạp =====
 local SAVE_FILE = "FrostFarm.json"
@@ -80,7 +80,7 @@ local SAVE_CFG = {"TweenSpeed", "SpeedMul", "FarArea", "LevelMargin", "AroundRad
 	"SafeLow", "SafeHigh", "EspRange", "FpsCap", "Mode", "TargetName", "BossName", "TeleportMode", "StatChoice",
 	"FarmDist", "FarmHeight", "BringMin", "DodgeHp", "DodgeCooldown", "UIScale", "DodgeKey"}
 local SAVE_ST = {"Quest", "Noclip", "ESP", "Speed", "InfJump", "AutoStat", "Bring", "Highlight",
-	"AutoReach", "AutoPace", "Claim", "Sweep", "Snow", "WalkOnWater"}
+	"AutoReach", "AutoPace", "Sweep", "Snow"}
 local function saveSettings()
 	if not writefile then return false end
 	local d = {ver = 3, cfg = {}, st = {}, skill = {}}
@@ -108,9 +108,12 @@ local function loadSettings()
 	return true
 end
 loadSettings()
--- file lưu cũ có thể chứa giá trị ngoài dải mới (ví dụ SpeedMul 0.3): kéo về dải hợp lệ
+-- Các trợ lý mặc định bật; Auto Farm vẫn do người dùng tự khởi động.
+State.Quest, State.Bring, State.Sweep = true, true, true
+State.AutoReach, State.AutoPace, State.Snow = true, true, true
+-- Không cho nhịp đánh xuống thấp hơn cooldown game báo về.
 local function clampCfg()
-	Config.SpeedMul = math.clamp(Config.SpeedMul, 0.5, 2)
+	Config.SpeedMul = math.clamp(Config.SpeedMul, 1, 2)
 	Config.FarmDist = math.clamp(Config.FarmDist, Config.FarmDistMin, 18)
 	Config.FarmHeight = math.clamp(Config.FarmHeight, 0, 12)
 	Config.BringMin = math.clamp(math.floor(Config.BringMin), 1, 8)
@@ -709,25 +712,34 @@ local function attack()
 	hookToolConfig(tool)
 	local gap = Config.DefaultM1Gap
 	if tool.Name == "Combat" then
-		local r = tool:FindFirstChild("RemoteEvent")
-		if not r then return end
+		local remote = tool:FindFirstChild("RemoteEvent")
+		if not remote then return end
 		combo = combo % 4 + 1
-		r:FireServer(M1.name, combo)
-		if M1.gaps then gap = tonumber(M1.gaps[combo] or M1.gaps[1]) or gap end
-		if combo == 4 and Config.UseComboGap and M1.comboGap then gap = gap + M1.comboGap end
+		remote:FireServer(M1.name, combo)
+		if M1.gaps then
+			local reported = tonumber(M1.gaps[combo] or M1.gaps[1])
+			if reported and reported > 0 then gap = reported end
+		end
+		if combo == 4 and Config.UseComboGap and M1.comboGap then
+			gap = gap + math.max(0, tonumber(M1.comboGap) or 0)
+		end
 	else
 		pcall(function() tool:Activate() end)
 	end
 	Run.fired = Run.fired + 1
-	if Run.fired < Run.paceFired then Run.paceFired, Run.paceLanded = Run.fired, Run.landed end   -- bộ đếm bị chia đôi để hiển thị
+	if Run.fired < Run.paceFired then Run.paceFired, Run.paceLanded = Run.fired, Run.landed end
 	if State.AutoPace and Run.fired - Run.paceFired >= 20 then
-		-- đòn trúng thật thấp thì giãn nhịp (server bỏ đòn), trúng gần hết thì rút ngắn dần
-		local rate = (Run.landed - Run.paceLanded) / (Run.fired - Run.paceFired)
-		if rate < 0.65 then Run.pace = math.min(1.6, Run.pace * 1.08)
-		elseif rate > 0.9 then Run.pace = math.max(0.8, Run.pace * 0.96) end
+		local attempts = Run.fired - Run.paceFired
+		local rate = (Run.landed - Run.paceLanded) / math.max(1, attempts)
+		if rate < 0.65 then
+			Run.pace = math.min(1.6, math.max(1, Run.pace * 1.08))
+		elseif rate > 0.9 then
+			Run.pace = math.max(1, Run.pace * 0.96)
+		end
 		Run.paceFired, Run.paceLanded = Run.fired, Run.landed
 	end
-	nextHit = now + gap * Config.SpeedMul * Run.pace
+	-- Respect the attack interval reported by the game; never send a faster bypass.
+	nextHit = now + math.max(0.05, gap) * math.max(1, Config.SpeedMul) * math.max(1, Run.pace)
 end
 
 -- Skill: Z có sẵn chuỗi từ remote spy; skill khác học bằng cách bạn dùng tay 1 lần rồi script phát lại
@@ -984,17 +996,13 @@ task.spawn(function()
 	end
 end)
 
--- ===== Gom quái: chỉ động vào quái mà client đang giữ quyền vật lý, tránh "quái ảo" =====
+-- ===== Gom quái =====
 local targetHl = mk("Highlight", {FillColor = C.accent, OutlineColor = Color3.new(1, 1, 1), FillTransparency = 0.75, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop})
 local function setTargetHighlight(m)
 	targetHl.Adornee = (m and State.Highlight) and m or nil
 	targetHl.Parent = (m and State.Highlight) and m or nil
 end
-if sethiddenproperty then
-	pcall(sethiddenproperty, lp, "SimulationRadius", 1e9)
-	pcall(sethiddenproperty, lp, "MaxSimulationRadius", 1e9)
-end
--- Mỗi quái có một "ô" cố định quanh điểm tụ (không random lại mỗi lần gom nữa); chỉ kéo con nào đang lệch > 4 studs
+-- Mỗi quái có một vị trí ổn định quanh tâm tụ.
 local slotOf, slotN = setmetatable({}, {__mode = "k"}), 0
 local function slotOffset(m)
 	local i = slotOf[m]
@@ -1007,52 +1015,62 @@ local function slotOffset(m)
 	return Vector3.new(math.cos(ang) * rad, 0, math.sin(ang) * rad)
 end
 local function bringMobs(target, name, anchor)
-	if not isnetworkowner then return end
-	local tr = rootOf(target)
-	if not tr then return end
-	local pt, n, now = anchor or tr.Position, 0, os.clock()
 	local st = Run.bring
 	st.cand, st.moved, st.notOwned, st.far, st.held = 0, 0, 0, 0, 0
-	local function pull(m, r, offset)
-		if (r.Position - (pt + offset)).Magnitude <= 4 then
+	local targetRoot = rootOf(target)
+	if not targetRoot then return end
+	local point, moved, now = anchor or targetRoot.Position, 0, os.clock()
+	if not isnetworkowner then
+		st.notOwned = 1
+		return
+	end
+	local function pull(model, root, offset)
+		if not (model and model.Parent and root and root.Parent and alive(model)) then return false end
+		local destination = point + offset
+		if (root.Position - destination).Magnitude <= 4 then
 			st.held = st.held + 1
 			return true
 		end
-		local owned = false
-		pcall(function() owned = isnetworkowner(r) end)
-		if not owned then return false end
-		r.AssemblyLinearVelocity = Vector3.zero
-		r.CFrame = CFrame.new(pt + offset)
-		n = n + 1
+		local checkOk, owned = pcall(isnetworkowner, root)
+		if not checkOk or owned ~= true then return false end
+		local moveOk = pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.CFrame = CFrame.new(destination)
+		end)
+		if not moveOk then return false end
+		moved = moved + 1
 		return true
 	end
-	pull(target, tr, Vector3.zero)   -- chính mục tiêu cũng về điểm tụ (nếu mình giữ quyền)
-	-- gần điểm tụ trước: ưu tiên con tới nhanh nhất
+	if not pull(target, targetRoot, Vector3.zero) then st.notOwned = st.notOwned + 1 end
 	local list = {}
-	for m in pairs(mobs) do
-		if m ~= target and m.Name == name and alive(m) then
+	for model in pairs(mobs) do
+		if model ~= target and model.Name == name and alive(model) then
 			st.cand = st.cand + 1
-			local r = rootOf(m)
-			local d = (r.Position - pt).Magnitude
-			if (bringBad[m] or 0) >= now then
+			local root = rootOf(model)
+			if not root then
 				st.notOwned = st.notOwned + 1
-			elseif d > Config.BringRadius then
-				st.far = st.far + 1
 			else
-				list[#list + 1] = {m = m, r = r, d = d}
+				local distance = (root.Position - point).Magnitude
+				if (bringBad[model] or 0) >= now then
+					st.notOwned = st.notOwned + 1
+				elseif distance > Config.BringRadius then
+					st.far = st.far + 1
+				else
+					list[#list + 1] = {m = model, r = root, d = distance}
+				end
 			end
 		end
 	end
-	table.sort(list, function(x, y) return x.d < y.d end)
+	table.sort(list, function(a, b) return a.d < b.d end)
 	for i = 1, math.min(#list, Config.BringMax) do
-		local e = list[i]
-		if not pull(e.m, e.r, slotOffset(e.m)) then
-			bringBad[e.m] = now + 10   -- server giữ quyền: không động vào
+		local entry = list[i]
+		if not pull(entry.m, entry.r, slotOffset(entry.m)) then
+			bringBad[entry.m] = now + 5
 			st.notOwned = st.notOwned + 1
 		end
 	end
-	st.moved = n
-	Run.brought = n
+	st.moved = moved
+	Run.brought = moved
 end
 
 local function addDamage(d) Run.dmg[#Run.dmg + 1] = {t = os.clock(), d = d} end
@@ -1137,21 +1155,43 @@ local PACK_RADIUS = 45
 local function packMob(filter)
 	local me = hrp()
 	if not me then return end
-	local cands, now = {}, os.clock()
-	for m in pairs(mobs) do
-		if (blacklist[m] or 0) < now and alive(m) and filter(m) then
-			local p = rootOf(m).Position
-			if validPos(p) then cands[#cands + 1] = {m = m, p = p} end
+	local candidates, grid, now = {}, {}, os.clock()
+	for model in pairs(mobs) do
+		if (blacklist[model] or 0) < now and alive(model) and filter(model) then
+			local root = rootOf(model)
+			local pos = root and root.Position
+			if pos and validPos(pos) then
+				local gx, gz = math.floor(pos.X / PACK_RADIUS), math.floor(pos.Z / PACK_RADIUS)
+				local column = grid[gx]
+				if not column then column = {}; grid[gx] = column end
+				local bucket = column[gz]
+				if not bucket then bucket = {}; column[gz] = bucket end
+				local candidate = {m = model, p = pos, gx = gx, gz = gz}
+				candidates[#candidates + 1] = candidate
+				bucket[#bucket + 1] = candidate
+			end
 		end
 	end
-	local best, bs
-	for _, c in ipairs(cands) do
-		local near = 0
-		for _, o in ipairs(cands) do
-			if o ~= c and (o.p - c.p).Magnitude <= PACK_RADIUS then near = near + 1 end
+	local best, bestScore
+	for _, candidate in ipairs(candidates) do
+		local nearby = 0
+		for dx = -1, 1 do
+			local column = grid[candidate.gx + dx]
+			if column then
+				for dz = -1, 1 do
+					local bucket = column[candidate.gz + dz]
+					if bucket then
+						for _, other in ipairs(bucket) do
+							if other ~= candidate and (other.p - candidate.p).Magnitude <= PACK_RADIUS then
+								nearby = nearby + 1
+							end
+						end
+					end
+				end
+			end
 		end
-		local score = near * 50 - (c.p - me.Position).Magnitude
-		if not bs or score > bs then best, bs = c.m, score end
+		local score = nearby * 50 - (candidate.p - me.Position).Magnitude
+		if not bestScore or score > bestScore then best, bestScore = candidate.m, score end
 	end
 	return best
 end
@@ -1213,57 +1253,6 @@ local function sweepForMobs(name, mob)
 end
 
 -- Giành quyền điều khiển quái chưa thuộc về mình: nhảy sát quái, đợi isnetworkowner, rồi quay về chỗ đứng
-function Run.claimMobs(target, name, home)
-	if not isnetworkowner then return end
-	local now = os.clock()
-	if now - Run.lastClaim < 1.2 then return end
-	Run.lastClaim = now
-	local tr = rootOf(target)
-	local pt = tr and tr.Position
-	if not pt then return end
-	local list = {}
-	for m in pairs(mobs) do
-		if m ~= target and m.Name == name and alive(m) and (Run.claimFail[m] or 0) < now then
-			local r = rootOf(m)
-			if r and (r.Position - pt).Magnitude <= Config.BringRadius then
-				local owned = false
-				pcall(function() owned = isnetworkowner(r) end)
-				if not owned and Run.claimAt[m] and now - Run.claimAt[m] < 6 then
-					Run.claimFail[m] = now + 30   -- vừa giành xong mà mất lại ngay: server không cho giữ, thôi
-				elseif not owned then
-					list[#list + 1] = {m = m, d = (r.Position - pt).Magnitude}
-				end
-			end
-		end
-	end
-	if #list == 0 then return end
-	table.sort(list, function(x, y) return x.d < y.d end)
-	for i = 1, math.min(#list, 3) do
-		local e = list[i]
-		local me, r = hrp(), rootOf(e.m)
-		if not (Alive and State.Farm and me and r and alive(e.m)) then break end
-		me.AssemblyLinearVelocity = Vector3.zero
-		me.CFrame = CFrame.new(r.Position + Vector3.new(0, 3, 4))
-		local got, t1 = false, os.clock()
-		while os.clock() - t1 < 0.5 do
-			task.wait(0.05)
-			local r2 = rootOf(e.m)
-			if not r2 then break end
-			pcall(function() got = isnetworkowner(r2) end)
-			if got then break end
-		end
-		if got then
-			Run.claimed = Run.claimed + 1
-			Run.claimAt[e.m] = os.clock()
-			bringBad[e.m] = nil
-		else
-			Run.claimFail[e.m] = os.clock() + 15
-		end
-	end
-	local me = hrp()
-	if me then me.CFrame = home end
-end
-
 Run.reachLock = 0   -- khoá thử tầm xa hơn tới thời điểm này
 local function farmStep()
 	local me, h = hrp(), hum()
@@ -1343,11 +1332,10 @@ local function farmStep()
 			me.CFrame = place()
 		end
 
-		if State.Bring and now - lastBring > 0.15 then
+		if State.Bring and now - lastBring > 0.20 then
 			lastBring = now
 			if (er.Position - anchor).Magnitude > 10 then anchor = er.Position end
 			bringMobs(mob, name, anchor)
-			if State.Claim and Run.bring.notOwned > 0 then Run.claimMobs(mob, name, place()) end
 		end
 		if eh then
 			if eh.Health < lastHp then
@@ -1743,7 +1731,6 @@ local function diagText()
 		string.format("Tầm đánh: đang %.1f / cấu hình %.1f studs | cao %.1f | trúng thật %d%% (%d/%d)", Run.reach, Config.FarmDist, Config.FarmHeight, hitRate(), Run.landed, Run.fired),
 		string.format("Gom lần cuối: ứng viên %d, vừa kéo %d, đã tụ sẵn %d, không có quyền %d, quá bán kính %d | quét spawn %d lần", b.cand, b.moved, b.held, b.notOwned, b.far, Run.sweeps),
 		string.format("Né: %s | cách bấm gần nhất: %s | đã bấm %d, lỗi %d", Dodge.how, Dodge.method, Dodge.count, Dodge.fails),
-		string.format("Nhịp tự chỉnh x%.2f | lấy quyền thành công %d lần | học từ Unloaded %d loại", Run.pace, Run.claimed, Run.learned),
-		"Nước: " .. Run.waterInfo,
+		string.format("Nhịp tự chỉnh x%.2f | gom %d/%d | không có quyền %d | học từ Unloaded %d loại", Run.pace, b.moved + b.held, b.cand, b.notOwned, Run.learned),
 	}, "\n")
 end
