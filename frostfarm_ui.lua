@@ -2,7 +2,7 @@
 local T = {
 	snowTop = Color3.fromRGB(227, 236, 245), snowBot = Color3.fromRGB(186, 203, 221), scarf = Color3.fromRGB(207, 95, 107),
 	carrot = Color3.fromRGB(222, 130, 58), eye = Color3.fromRGB(36, 48, 64), knobOff = Color3.fromRGB(207, 216, 227),
-	knobOn = Color3.fromRGB(244, 247, 250), ddBg = Color3.fromRGB(34, 43, 56), pill = Color3.fromRGB(39, 50, 66),
+	knobOn = Color3.fromRGB(244, 247, 250), ddBg = Color3.fromRGB(34, 43, 56), pill = Color3.fromRGB(22, 33, 50),
 }
 local FONT, FONT_MED, FONT_BOLD = Enum.Font.Gotham, Enum.Font.GothamMedium, Enum.Font.GothamBold
 local WHITE = Color3.new(1, 1, 1)
@@ -77,11 +77,20 @@ local winOpen = true
 
 local win = mk("Frame", {BackgroundColor3 = C.bg, Size = UDim2.fromOffset(W, H), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 70), ClipsDescendants = true, BorderSizePixel = 0, ZIndex = 30}, gui)
 round(win, 16)
-stroke(win, 0.84, 1)
+stroke(win, 0.72, 1)
+mk("UIGradient", {Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(37, 57, 82)),
+	ColorSequenceKeypoint.new(0.52, Color3.fromRGB(24, 38, 58)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(17, 26, 42)),
+}), Rotation = 128}, win)
 local winScale = mk("UIScale", {Scale = Config.UIScale}, win)
 
 -- Ray trái + thanh trượt chỉ tab đang chọn
 local rail = mk("Frame", {BackgroundColor3 = C.side, Size = UDim2.new(0, RAIL, 1, 0), BorderSizePixel = 0, ZIndex = 32}, win)
+mk("UIGradient", {Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 40, 60)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(13, 21, 35)),
+}), Rotation = 90}, rail)
 mk("Frame", {Position = UDim2.new(1, -1, 0, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = WHITE, BackgroundTransparency = 0.91, BorderSizePixel = 0, ZIndex = 33}, rail)
 local railInd = round(mk("Frame", {Position = UDim2.fromOffset(8, 52), Size = UDim2.new(1, -16, 0, 36), BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 33}, rail), 9)
 local topBar = mk("Frame", {Position = UDim2.fromOffset(RAIL, 0), Size = UDim2.new(1, -RAIL, 0, 44), BackgroundTransparency = 1, Active = true, ZIndex = 34}, win)
@@ -102,22 +111,34 @@ local content = mk("Frame", {Position = UDim2.fromOffset(RAIL, 44), Size = UDim2
 -- Pill giữa trên cùng: huy hiệu núi tuyết, trạng thái FARM/OFF, mũi tên; kéo được, chạm để mở/thu
 local pill = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 18), Size = UDim2.fromOffset(176, 44), BackgroundColor3 = T.pill, BorderSizePixel = 0, Active = true, ZIndex = 60}, gui)
 round(pill, 22)
+mk("UIGradient", {Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(35, 55, 78)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(17, 27, 43)),
+}), Rotation = 0}, pill)
 local pillStroke = stroke(pill, 0.45, 1, C.good)
 local pillScale = mk("UIScale", {Scale = 1}, pill)
 do
-local ava = mk("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 6, 0.5, 0), Size = UDim2.fromOffset(32, 32), BackgroundColor3 = Color3.fromRGB(43, 61, 84), BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 61}, pill)
+local ava = mk("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 6, 0.5, 0), Size = UDim2.fromOffset(32, 32), BackgroundColor3 = Color3.fromRGB(31, 49, 70), BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 61}, pill)
 round(ava, 16)
-stroke(ava, 0.84, 1)
-mk("UIGradient", {Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(53, 75, 102)), ColorSequenceKeypoint.new(1, Color3.fromRGB(27, 39, 54))}), Rotation = 135}, ava)
-round(mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.34, 0), Size = UDim2.fromOffset(28, 3), Rotation = -12, BackgroundColor3 = Color3.fromRGB(143, 212, 234), BackgroundTransparency = 0.48, BorderSizePixel = 0, ZIndex = 62}, ava), 2)
-round(mk("Frame", {Position = UDim2.fromOffset(22, 7), Size = UDim2.fromOffset(3, 3), BackgroundColor3 = Color3.fromRGB(227, 240, 250), BorderSizePixel = 0, ZIndex = 62}, ava), 2)
-local peak = mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.84, 0), Size = UDim2.fromOffset(22, 22), Rotation = 45, BackgroundColor3 = Color3.fromRGB(176, 197, 218), BorderSizePixel = 0, ZIndex = 62}, ava)
-mk("UIGradient", {Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(220, 232, 242)), ColorSequenceKeypoint.new(0.49, Color3.fromRGB(190, 210, 228)), ColorSequenceKeypoint.new(0.51, Color3.fromRGB(110, 134, 158)), ColorSequenceKeypoint.new(1, Color3.fromRGB(82, 104, 128))}), Rotation = 0}, peak)
-mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.56, 0), Size = UDim2.fromOffset(8, 8), Rotation = 45, BackgroundColor3 = Color3.fromRGB(238, 244, 249), BorderSizePixel = 0, ZIndex = 63}, ava)
+stroke(ava, 0.18, 1.2, C.accent)
+mk("UIGradient", {Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(65, 99, 132)), ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 31, 49))}), Rotation = 135}, ava)
+local avatarImage = mk("ImageLabel", {
+	Name = "ProfileAvatar", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromScale(0.88, 0.88), BackgroundTransparency = 1, BorderSizePixel = 0,
+	Image = "", ScaleType = Enum.ScaleType.Crop, ZIndex = 63,
+}, ava)
+round(avatarImage, 14)
+task.spawn(function()
+	local ok, image = pcall(function()
+		return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+	end)
+	if ok and avatarImage.Parent then avatarImage.Image = image end
+end)
 end
 local avaDot = round(mk("Frame", {Position = UDim2.fromOffset(30, 28), Size = UDim2.fromOffset(9, 9), BackgroundColor3 = C.good, BorderSizePixel = 0, ZIndex = 65}, pill), 5)
 stroke(avaDot, 0, 2, T.pill)
-mk("TextLabel", {Position = UDim2.fromOffset(47, 0), Size = UDim2.fromOffset(68, 44), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "Frost Farm", TextColor3 = C.text, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 62}, pill)
+mk("TextLabel", {Position = UDim2.fromOffset(47, 1), Size = UDim2.fromOffset(68, 18), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "FROST FARM", TextColor3 = C.text, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Bottom, ZIndex = 62}, pill)
+local pillSub = mk("TextLabel", {Position = UDim2.fromOffset(47, 19), Size = UDim2.fromOffset(68, 12), BackgroundTransparency = 1, Font = FONT_MED, Text = "@" .. lp.Name, TextColor3 = C.sub, TextSize = 7, TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 62}, pill)
 mk("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 118, 0.5, 0), Size = UDim2.fromOffset(1, 12), BackgroundColor3 = WHITE, BackgroundTransparency = 0.84, BorderSizePixel = 0, ZIndex = 62}, pill)
 local pillStat = mk("TextLabel", {Position = UDim2.fromOffset(124, 0), Size = UDim2.fromOffset(34, 44), BackgroundTransparency = 1, Font = FONT_BOLD, Text = "OFF", TextColor3 = C.sub, TextSize = 9, ZIndex = 62}, pill)
 local pillChev = chevron(pill, UDim2.new(0, 163, 0.5, 0), C.accent, 62)
@@ -1136,7 +1157,10 @@ end, "Chỉ ở thanh trái, chạm đáy để nhặt tuyết")
 section(pMisc, "TIỆN ÍCH")
 button(pMisc, "Lưu cài đặt", function() toast(saveSettings() and "Đã lưu FrostFarm.json" or "Executor không có writefile") end)
 button(pMisc, "Nạp cài đặt", function() toast(loadSettings() and "Đã nạp, chạy lại script để thấy công tắc" or "Chưa có file") end)
-button(pMisc, "Vào lại server", function() pcall(function() TeleportService:Teleport(game.PlaceId, lp) end) end)
+button(pMisc, "Vào lại server", function()
+	local ok, err = pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+	if ok then toast("Đang yêu cầu vào lại server...") else toast("Không thể chuyển server: " .. tostring(err)) end
+end)
 button(pMisc, "Gỡ script", function()
 	if env.FrostFarmUnload then env.FrostFarmUnload() end
 end)
@@ -1205,6 +1229,7 @@ task.spawn(function()
 		local h = hum()
 		local on = State.Farm
 		pillStat.Text = on and "FARM" or "OFF"
+		pillSub.Text = string.format("@%s  |  Lv %d", lp.Name, myLevel())
 		pillStat.TextColor3 = on and C.good or C.sub
 		avaDot.BackgroundColor3 = on and C.good or Color3.fromRGB(111, 127, 148)
 		pillStroke.Color = on and C.good or WHITE
@@ -1240,6 +1265,8 @@ env.FrostFarmUnload = function()
 	Alive = false
 	State.Farm = false
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	for _, c in ipairs(charConns) do pcall(function() c:Disconnect() end) end
+	table.clear(charConns)
 	for m in pairs(esp) do espClear(m) end
 	pcall(function() targetHl:Destroy() end)
 	pcall(function() if waterPart then waterPart:Destroy() end end)
