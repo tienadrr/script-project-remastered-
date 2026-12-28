@@ -2144,7 +2144,6 @@ toggle(pFarm, "Auto Quest", function() return State.Quest end, function(v) State
 slider(pFarm, "Bán kính Quanh đây", 50, 800, 10, function() return Config.AroundRadius end, function(v) Config.AroundRadius = v end)
 slider(pFarm, "Đánh quái cao hơn level", 0, 60, 1, function() return Config.LevelMargin end, function(v) Config.LevelMargin = v end)
 
-section(pFarm, "CHẨN ĐOÁN KHI KẸT")
 section(pFarm, "CẤU HÌNH")
 button(pFarm, "Lưu cấu hình Auto Farm", function()
 	toast(saveSettings() and "Đã lưu FrostFarm.json" or "Executor không hỗ trợ writefile")
