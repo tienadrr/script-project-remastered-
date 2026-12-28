@@ -1,10 +1,15 @@
 -- Frost Farm loader: core + ext..ext7 + UI + uiext + uiext2. Mỗi mảnh mở rộng được biên dịch riêng trước; mảnh lỗi cú pháp bị bỏ và in rõ tên file + dòng lỗi; lỗi lúc chạy của từng mảnh cũng được in ra.
 local BASE = "https://raw.githubusercontent.com/tienadrr/script-project-remastered-/main/"
-local BUILD = "20261228-aurora-7"
+local BUILD = "20261228-aurora-8"
 
+-- Mỗi file thử tối đa 2 lần: một lần HttpGet lỗi thoáng qua không làm rớt cả mảnh mở rộng.
 local function get(file)
-	local ok, body = pcall(game.HttpGet, game, BASE .. file .. "?v=" .. BUILD)
-	return (ok and type(body) == "string" and #body > 0) and body or nil
+	for attempt = 1, 2 do
+		local ok, body = pcall(game.HttpGet, game, BASE .. file .. "?v=" .. BUILD)
+		if ok and type(body) == "string" and #body > 0 then return body end
+		if attempt == 1 then task.wait(0.5) end
+	end
+	return nil
 end
 
 local core, ui = get("frostfarm_core.lua"), get("frostfarm_ui.lua")
