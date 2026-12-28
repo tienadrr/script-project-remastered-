@@ -1,11 +1,18 @@
--- Project Remastered Auto Farm | single-file build
--- Original farm core + original Farm page UI; optional non-farm pages and data tools removed.
--- Excludes dump/crowd collectors, source export, skill/remote recording, ESP, fruit tracker, shop and teleport menu.
--- QuestData is read in memory at runtime solely for Auto Quest. Only farm settings are saved locally.
+-- Frost Farm | Project Remastered | standalone full-menu build
 
--- Project Remastered Auto Farm | standalone core
--- Original target selection, quest, movement, combat and mob-grouping logic.
--- QuestData is read in memory at runtime because Auto Quest needs the game's quest definitions.
+-- Composition follows the repository's official loader order.
+
+-- Keeps the original menu features. Shop is maintenance-only; explicit game-data/source export tools are excluded.
+
+
+
+--[[
+  Frost Farm | Project Remastered (PlaceId 75616037906915)
+  Dữ liệu từ pr_dump.txt, pr_dump2.txt, pr_dump3.txt và dump_1798330795_live.txt. CHƯA CHẠY THỬ trong game (chỉ mới kiểm cú pháp và chạy thử logic trong môi trường giả).
+  Bản này: đứng xa quái + tự canh tầm đánh, tự né khi máu thấp (tìm nút "Né" trên màn hình), gom quái có số liệu + quét điểm spawn, menu mới.
+  Quest: tự nhận đúng quest theo quái đang farm (đọc bảng QuestData của game, gửi StartQuest {Number, Table} đúng như dump), tự nhận lại khi QuestEvent báo Complete.
+  RightShift hoặc bấm vào viên thuốc có avatar để mở/thu menu. Chạy lại sẽ tự gỡ bản cũ.
+]]
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -15,14 +22,17 @@ local PathfindingService = game:GetService("PathfindingService")
 local UIS = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
 local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local TeleportService = game:GetService("TeleportService")
 local lp = Players.LocalPlayer
 
 if game.PlaceId ~= 75616037906915 then
-	warn("[FrostFarm] Đây không phải Project Remastered (PlaceId 75616037906915), dừng.")
+	warn("[FrostFarm] PlaceId khác dump (75616037906915), dừng.")
 	return
 end
 
 local env = (getgenv and getgenv()) or _G
+if env.PRHubUnload then pcall(env.PRHubUnload) end
 if env.FrostFarmUnload then pcall(env.FrostFarmUnload) end
 
 local Alive = true
@@ -40,7 +50,11 @@ if not Remotes or not EnemiesFolder then
 	return
 end
 local NPCFolder = workspace:FindFirstChild("NPCs")
+local MapFolder = workspace:FindFirstChild("Map")
 local R = {
+	SkillState = Remotes:FindFirstChild("SkillState"),
+	CommF_ = Remotes:FindFirstChild("CommF_"),
+	AddStat = Remotes:FindFirstChild("RequestAddStat"),
 	QuestRequest = Remotes:FindFirstChild("QuestRequest"),
 }
 
@@ -54,38 +68,35 @@ local Config = {
 	DodgeHp = 0.60, DodgeCooldown = 1.5,                                                    -- DodgeCooldown CHƯA BIẾT giá trị thật của game
 	UIScale = isMobile and 0.85 or 1,
 	SafeLow = 0.30, SafeHigh = 0.80, SafeLift = 90, SafeMax = 45,
+	SkillHold = 0.05, SkillUpdates = 11, SkillInterval = 0.045, SkillCooldown = 8,          -- theo remote spy lần 3
 	TeleportMode = "instant", GlideTime = 1, StreamWait = 1, ZoneRadius = 700,
+	WalkSpeed = 40, EspRange = 1500, EspMax = 40, StatChoice = "Melee", FpsCap = 0,
 	Mode = "Level", TargetName = nil, BossName = nil,
 }
 local State = {
-	Farm = false, Quest = true, QuestWalking = false, SafeMode = false, TpNoclip = false,
+	Farm = false, Quest = true, QuestWalking = false, SafeMode = false, Noclip = false, ESP = false, Speed = false, InfJump = false,
+	AutoStat = false, Bring = true, Highlight = true, HideFx = true, LowGfx = false, NoRender = false, TpNoclip = false,
 	AutoDodge = false, AutoReach = true, AutoPace = true, Sweep = true, Snow = true,
-	Bring = true, Highlight = true, QuietCombat = true,
+	FruitESP = false, QuietCombat = true,
+	Skill = {Z = false, X = false, C = false, V = false},
 }
-
-
-local Run = {kills = 0, status = "Tắt", tpFails = 0, lastFail = "chưa có", attackGap = 0.1,
-	dmg = {}, brought = 0, pendingToast = nil,
-	reach = 0, rev = 0, pace = 1, goodReach = 0, learned = 0, paceFired = 0, paceLanded = 0,
-	fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
-
-
+local Run = {kills = 0, status = "Tắt", statsText = "Chưa đọc", info = nil, tpFails = 0, lastFail = "chưa có", attackGap = 0.1,
+	dmg = {}, brought = 0, pendingToast = nil, diag = "Bấm 'Chẩn đoán' khi farm bị kẹt", fruitCount = 0,
+	reach = 0, rev = 0, pace = 1, goodReach = 0, learned = 0, paceFired = 0, paceLanded = 0, fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
 
 -- ===== Lưu / nạp =====
 local SAVE_FILE = "FrostFarm.json"
-local SAVE_CFG = {"TweenSpeed", "AttackInterval", "FarArea", "LevelMargin", "AroundRadius", "BringRadius", "BringMax",
-	"SafeLow", "SafeHigh", "Mode", "TargetName", "BossName", "TeleportMode",
+local SAVE_CFG = {"TweenSpeed", "AttackInterval", "FarArea", "LevelMargin", "AroundRadius", "BringRadius", "BringMax", "WalkSpeed",
+	"SafeLow", "SafeHigh", "EspRange", "FpsCap", "Mode", "TargetName", "BossName", "TeleportMode", "StatChoice",
 	"FarmDist", "FarmHeight", "BringMin", "DodgeHp", "DodgeCooldown", "UIScale", "DodgeKey"}
-
-
-local SAVE_ST = {"Quest", "Bring", "Highlight", "AutoReach", "AutoPace", "Sweep", "Snow", "QuietCombat"}
-
-
+local SAVE_ST = {"Quest", "Noclip", "ESP", "Speed", "InfJump", "AutoStat", "Bring", "Highlight",
+	"AutoReach", "AutoPace", "Sweep", "Snow", "FruitESP", "QuietCombat"}
 local function saveSettings()
 	if not writefile then return false end
-	local d = {ver = 3, cfg = {}, st = {}}
+	local d = {ver = 3, cfg = {}, st = {}, skill = {}}
 	for _, k in ipairs(SAVE_CFG) do d.cfg[k] = Config[k] end
 	for _, k in ipairs(SAVE_ST) do d.st[k] = State[k] end
+	for k, v in pairs(State.Skill) do d.skill[k] = v end
 	return pcall(writefile, SAVE_FILE, HttpService:JSONEncode(d))
 end
 local function loadSettings()
@@ -100,6 +111,9 @@ local function loadSettings()
 	end
 	for _, k in ipairs(SAVE_ST) do
 		if d.st and type(d.st[k]) == "boolean" then State[k] = d.st[k] end
+	end
+	for k in pairs(State.Skill) do
+		if d.skill and type(d.skill[k]) == "boolean" then State.Skill[k] = d.skill[k] end
 	end
 	return true
 end
@@ -202,8 +216,12 @@ local function mobLevel(m)
 	return nil
 end
 
+-- ===== Quest (dữ liệu thật từ dump) =====
+-- Dump: QuestRequest:InvokeServer("StartQuest", {Number = số thứ tự trong danh sách quest, Table = tên bảng quest}) trả "Accepted" hoặc "LevelTooLow".
+-- QuestEvent gửi "Start" / "Update" / "Complete" / "Abandon"; "Complete" tự đến khi đủ số quái (dump không có lệnh trả quest riêng).
 -- Bảng quest (LevelReq, Task = {tên quái = số lượng}) đọc từ ReplicatedStorage.QuestData và Modules.Quests của chính game, không chép tay.
 local Q = {byMob = {}, active = nil, nextTry = 0, busy = false, eventReady = false, last = "chưa gửi", lastAbandon = -100, lastName = nil, loaded = 0, lastEventAt = 0}
+-- Toạ độ NPC có trong dump (ctx npc=...@3m lúc StartQuest). Chỉ dùng để thử lại khi server không trả "Accepted"; CHƯA BIẾT server có kiểm tra khoảng cách hay không.
 Q.npc = {BanditQuest1 = Vector3.new(1059, 17, 1550), MarineQuest = Vector3.new(-2709, 23, 2105),
 	JungleQuest = Vector3.new(-1598, 36, 153), BuggyQuest1 = Vector3.new(-1141, 4, 3832)}
 Q.npcNames = {
@@ -861,7 +879,126 @@ local function attack()
 	nextHit = now + Run.attackGap
 end
 
+-- Skill: Z có sẵn chuỗi từ remote spy; skill khác học bằng cách bạn dùng tay 1 lần rồi script phát lại
+local Recorded, rec, Learned, skillCd, skillRunning = {}, nil, nil, {}, {}
+local function deepCopy(t)
+	if type(t) ~= "table" then return t end
+	local o = {}
+	for k, v in pairs(t) do o[k] = deepCopy(v) end
+	return o
+end
+if hookmetamethod and getnamecallmethod then
+	local old
+	old = hookmetamethod(game, "__namecall", function(self, ...)
+		local method = getnamecallmethod()
+		if Alive and (method == "FireServer" or method == "InvokeServer") and not (checkcaller and checkcaller()) then
+			if self == R.QuestRequest and method == "InvokeServer" then
+				local a, b = ...
+				if a == "StartQuest" and type(b) == "table" then Learned = deepCopy(b) end
+			elseif self == R.SkillState or (toolCache and self.Parent == toolCache and self.Name == "Remote") then
+				local pk = table.pack(...)
+				if rec and os.clock() - rec.t0 > 6 then rec = nil end
+				if not rec and self == R.SkillState and (pk[1] == "HoldStart" or pk[1] == "ActionStart") and type(pk[2]) == "string" then
+					rec = {key = pk[2], tool = toolCache and toolCache.Name or "?", steps = {}, t0 = os.clock()}
+				end
+				if rec then
+					rec.steps[#rec.steps + 1] = {r = (self == R.SkillState) and "SkillState" or self.Name, n = pk.n, a = pk, t = os.clock() - rec.t0}
+					if self == R.SkillState and pk[1] == "ActionEnd" then
+						Recorded[rec.tool .. "/" .. rec.key] = rec.steps
+						Run.pendingToast = "Đã học skill " .. rec.tool .. "/" .. rec.key
+						rec = nil
+					end
+				end
+			end
+		end
+		return old(self, ...)
+	end)
+end
+
+local function replay(tool, steps, dir)
+	local last = 0
+	for _, st in ipairs(steps) do
+		if st.t > last then task.wait(math.min(st.t - last, 1.5)) end
+		last = st.t
+		local r = (st.r == "SkillState") and R.SkillState or tool:FindFirstChild(st.r)
+		if r then
+			local args = {}
+			for i = 1, st.n do
+				local v = st.a[i]
+				if typeof(v) == "Vector3" and math.abs(v.Magnitude - 1) < 0.25 then v = dir end
+				args[i] = v
+			end
+			pcall(function() r:FireServer(table.unpack(args, 1, st.n)) end)
+		end
+	end
+end
+local function defaultZ(tool, dir)
+	local r = tool:FindFirstChild("Remote")
+	if not (r and R.SkillState) then return end
+	R.SkillState:FireServer("HoldStart", "Z", 0)
+	-- gói mở đầu theo dump (Flame-Flame): "Z", true, hướng, vị trí nhân vật; rồi mới tới các gói "update"
+	local me = hrp()
+	if me then r:FireServer("Z", true, dir, me.Position) end
+	r:FireServer("Z", "update", dir)
+	task.wait(Config.SkillHold)
+	R.SkillState:FireServer("ActionStart", "Z", 0.5)
+	r:FireServer("CancelHold", dir)
+	R.SkillState:FireServer("HoldEnd", "Z", 0)
+	for _ = 1, Config.SkillUpdates do
+		r:FireServer("Z", "update", dir)
+		task.wait(Config.SkillInterval)
+	end
+	R.SkillState:FireServer("ActionEnd", "Z", 0)
+end
+local function skillReady(key)
+	local tool = heldTool()
+	if not tool then return false end
+	local id = tool.Name .. "/" .. key
+	if skillRunning[id] or tool:GetAttribute("SkillBusy") or tool:GetAttribute("UsingSkill") then return false end
+	return (Recorded[id] ~= nil or id == "Combat/Z") and os.clock() >= (skillCd[id] or 0)
+end
+local function playSkill(key, dir)
+	local tool = heldTool()
+	if not tool then return end
+	local id = tool.Name .. "/" .. key
+	skillRunning[id] = true
+	skillCd[id] = os.clock() + (tonumber(tool:GetAttribute("CooldownDuration_" .. key)) or Config.SkillCooldown)
+	pcall(function()
+		if Recorded[id] then replay(tool, Recorded[id], dir) else defaultZ(tool, dir) end
+	end)
+	skillRunning[id] = false
+end
+
+-- Yêu cầu mastery từng skill: đọc từ ModuleScript SkillSetup của tool đang cầm
+local defsCache, defsAt, defsTool = {}, 0, nil
+local function skillDefs(tool)
+	if defsTool == tool and os.clock() - defsAt < 10 then return defsCache end
+	defsTool, defsAt, defsCache = tool, os.clock(), {}
+	local m = tool and tool:FindFirstChild("SkillSetup")
+	local ok, data = false, nil
+	if m and m:IsA("ModuleScript") then ok, data = pcall(require, m) end
+	if not ok or type(data) ~= "table" then return defsCache end
+	local function walk(t, name, depth)
+		if depth > 3 then return end
+		if type(t.RequiredMastery) == "number" then
+			defsCache[#defsCache + 1] = {key = tostring(typeof(t.KeyCode) == "EnumItem" and t.KeyCode.Name or name), req = t.RequiredMastery}
+		end
+		for k, v in pairs(t) do
+			if type(v) == "table" then walk(v, tostring(k), depth + 1) end
+		end
+	end
+	walk(data, "?", 0)
+	table.sort(defsCache, function(a, b) return a.req < b.req end)
+	return defsCache
+end
+local function masteryOf(tool)
+	local v = tool and tool:FindFirstChild("Mastery")
+	if v and v:IsA("ValueBase") then return v.Value end
+	return tool and lp:GetAttribute("Mastery_" .. tool.Name)
+end
+
 -- ===== Né =====
+-- Tên remote / phím né CHƯA có trong dump nên KHÔNG gọi remote tự đặt. Script tìm nút GUI có chữ "Né"
 -- (thấy trên màn hình) trong PlayerGui rồi bấm nút đó. Chưa kiểm chứng: dùng nút "Thử né" trong menu để xác nhận.
 -- PC không có nút: đặt Config.DodgeKey = "Q" (tên Enum.KeyCode) cho đúng phím né của game.
 local GuiService = game:GetService("GuiService")
@@ -1405,6 +1542,12 @@ local function farmStep()
 		end
 		setStatus(string.format("Đánh %s Lv%s", name, tostring(mobLevel(mob) or "?")))
 		attack()
+		local v = er.Position - me.Position
+		if v.Magnitude > 0.1 then
+			for key, on in pairs(State.Skill) do
+				if on and skillReady(key) then task.spawn(playSkill, key, v.Unit) end
+			end
+		end
 		task.wait()
 	end
 	setTargetHighlight(nil)
@@ -1437,7 +1580,42 @@ task.spawn(function()
 	end
 end)
 
--- ===== Farm collision handling / AFK =====
+-- ===== Stats =====
+local function getStats()
+	if not R.CommF_ then return nil end
+	local ok, res = pcall(function() return R.CommF_:InvokeServer("RequestStats") end)
+	return (ok and type(res) == "table") and res or nil
+end
+local function statsText(info)
+	local s = info.Stats or {}
+	return string.format("Cấp %s/%s  |  Điểm còn: %s\nMelee %s  Defense %s  Sword %s  Gun %s  Fruit %s", tostring(info.Level), tostring(info.MaxLevel),
+		tostring(info.AvailablePoints), tostring(s.Melee), tostring(s.Defense), tostring(s.Sword), tostring(s.Gun), tostring(s["Blox Fruit"]))
+end
+task.spawn(function()
+	local tick = 0
+	while Alive do
+		task.wait(1.5)
+		tick = tick + 1
+		if State.AutoStat or tick % 4 == 0 then
+			local info = getStats()
+			if info then
+				Run.info, Run.statsText = info, statsText(info)
+				if State.AutoStat and R.AddStat and (info.AvailablePoints or 0) > 0 then
+					local s = Config.StatChoice
+					local cur, max = info.Stats and info.Stats[s], info.MaxStatPoints and info.MaxStatPoints[s]
+					if cur and max and cur < max then
+						for _ = 1, math.min(info.AvailablePoints, 10, max - cur) do
+							R.AddStat:FireServer(s, 1)
+							task.wait(0.15)
+						end
+					end
+				end
+			end
+		end
+	end
+end)
+
+-- ===== Noclip / Speed / Jump / AFK =====
 local charParts, charConns = {}, {}
 local collisionCache = setmetatable({}, {__mode = "k"})
 local function restoreCharacterCollisions()
@@ -1463,7 +1641,7 @@ end
 if lp.Character then onChar(lp.Character) end
 bind(lp.CharacterAdded, onChar)
 bind(RunService.Stepped, function()
-	local noclipNow = not State.QuestWalking and (State.Farm or State.TpNoclip)
+	local noclipNow = not State.QuestWalking and (State.Noclip or State.Farm or State.TpNoclip)
 	for i = #charParts, 1, -1 do
 		local p = charParts[i]
 		if p.Parent then
@@ -1486,6 +1664,16 @@ end)
 local fpsAvg = 60
 bind(RunService.Heartbeat, function(dt)
 	if dt > 0 then fpsAvg = fpsAvg * 0.95 + (1 / dt) * 0.05 end
+	if State.Speed then
+		local h = hum()
+		if h and h.WalkSpeed ~= Config.WalkSpeed then h.WalkSpeed = Config.WalkSpeed end
+	end
+end)
+bind(UIS.JumpRequest, function()
+	if State.InfJump then
+		local h = hum()
+		if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+	end
 end)
 local lastIdleAction = 0
 bind(lp.Idled, function()
@@ -1536,13 +1724,2332 @@ task.spawn(function()
 	end
 end)
 
+-- ===== ESP =====
+local esp = {}
+local function espClear(m)
+	local e = esp[m]
+	if e then
+		pcall(function() e.gui:Destroy() end)
+		esp[m] = nil
+	end
+end
+task.spawn(function()
+	while Alive do
+		task.wait(0.5)
+		local me = State.ESP and hrp()
+		if me then
+			local list = {}
+			for m in pairs(mobs) do
+				local r = rootOf(m)
+				if r and alive(m) then
+					local d = (r.Position - me.Position).Magnitude
+					if d <= Config.EspRange then list[#list + 1] = {m = m, d = d, r = r} end
+				end
+			end
+			table.sort(list, function(a, b) return a.d < b.d end)
+			local keep = {}
+			for i = 1, math.min(#list, Config.EspMax) do
+				local it = list[i]
+				keep[it.m] = true
+				local e = esp[it.m]
+				if not e then
+					local bb = mk("BillboardGui", {Size = UDim2.fromOffset(150, 28), AlwaysOnTop = true, StudsOffset = Vector3.new(0, 3.5, 0), Adornee = it.r}, it.m)
+					e = {gui = bb, label = mk("TextLabel", {BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.5, Font = Enum.Font.GothamMedium, TextSize = 12}, bb)}
+					esp[it.m] = e
+				end
+				local h = it.m:FindFirstChildOfClass("Humanoid")
+				e.label.Text = string.format("%s Lv%s | %d HP | %dm", it.m.Name, tostring(mobLevel(it.m) or "?"), h and math.floor(h.Health) or 0, math.floor(it.d))
+			end
+			for m in pairs(esp) do
+				if not keep[m] then espClear(m) end
+			end
+		elseif not State.ESP then
+			for m in pairs(esp) do espClear(m) end
+		end
+	end
+end)
+
+-- ===== Fruit ESP =====
+local fruitEsp = {}
+local fruitCandidates = setmetatable({}, {__mode = "k"})
+local fruitCacheReady = false
+local function fruitSignal(obj)
+	local n = obj.Name:lower()
+	return obj:GetAttribute("IsFruit") == true or obj:GetAttribute("FruitName") ~= nil or n:find("fruit", 1, true) ~= nil
+end
+local function inFruitFolder(obj)
+	local parent = obj.Parent
+	while parent and parent ~= workspace do
+		if parent.Name:lower():find("fruit", 1, true) then return true end
+		parent = parent.Parent
+	end
+	return false
+end
+local function fruitObject(inst)
+	if not (inst:IsA("Model") or inst:IsA("Tool") or inst:IsA("BasePart")) then return nil end
+	if not (fruitSignal(inst) or inFruitFolder(inst)) then return nil end
+	if inst:IsA("BasePart") then
+		local model = inst:FindFirstAncestorOfClass("Model")
+		if model and (fruitSignal(model) or inFruitFolder(model)) then return model end
+	end
+	return inst
+end
+local function fruitRoot(inst)
+	if inst:IsA("BasePart") then return inst end
+	if inst:IsA("Model") then return rootOf(inst) end
+	if inst:IsA("Tool") then
+		return inst:FindFirstChild("Handle", true) or inst:FindFirstChildWhichIsA("BasePart", true)
+	end
+	return nil
+end
+local function clearFruitESP(inst)
+	local entry = fruitEsp[inst]
+	if entry then
+		pcall(function() entry.gui:Destroy() end)
+		fruitEsp[inst] = nil
+	end
+end
+local function rememberFruit(inst)
+	local node = fruitObject(inst)
+	if node then fruitCandidates[node] = true end
+end
+local function buildFruitCache()
+	for _, inst in ipairs(workspace:GetDescendants()) do rememberFruit(inst) end
+	fruitCacheReady = true
+end
+bind(workspace.DescendantAdded, function(inst)
+	task.defer(function()
+		if Alive then pcall(rememberFruit, inst) end
+	end)
+end)
+bind(workspace.DescendantRemoving, function(inst)
+	if fruitCandidates[inst] then
+		clearFruitESP(inst)
+		fruitCandidates[inst] = nil
+	end
+end)
+local function refreshFruitESP()
+	if not fruitCacheReady then buildFruitCache() end
+	local keep, count = {}, 0
+	local me = State.FruitESP and hrp()
+	if me then
+		for node in pairs(fruitCandidates) do
+			if node and node.Parent then
+				local root = fruitRoot(node)
+				if root then
+					local distance = (root.Position - me.Position).Magnitude
+					if distance <= Config.EspRange then
+						keep[node] = true
+						count = count + 1
+						local entry = fruitEsp[node]
+						if not entry then
+							local gui = mk("BillboardGui", {Name = "FrostFruitESP", Size = UDim2.fromOffset(170, 30), AlwaysOnTop = true, StudsOffset = Vector3.new(0, 2.8, 0), Adornee = root}, node)
+							local label = mk("TextLabel", {BackgroundColor3 = C.dark, BackgroundTransparency = 0.18, Size = UDim2.fromScale(1, 1), TextColor3 = Color3.fromRGB(255, 224, 147), TextStrokeTransparency = 0.65, Font = Enum.Font.GothamBold, TextSize = 12, TextWrapped = false}, gui)
+							round(label, 7)
+							entry = {gui = gui, label = label}
+							fruitEsp[node] = entry
+						end
+						entry.gui.Adornee = root
+						entry.label.Text = string.format("FRUIT  %s  •  %dm", node.Name, math.floor(distance))
+					end
+				end
+			end
+		end
+	end
+	for inst in pairs(fruitEsp) do
+		if not keep[inst] then clearFruitESP(inst) end
+	end
+	Run.fruitCount = count
+end
+task.spawn(function()
+	while Alive do
+		if State.FruitESP then
+			pcall(refreshFruitESP)
+		else
+			for inst in pairs(fruitEsp) do clearFruitESP(inst) end
+			Run.fruitCount = 0
+		end
+		task.wait(1)
+	end
+end)
+
+-- ===== Hiệu năng =====
+local fxClasses = {ParticleEmitter = true, Trail = true, Beam = true, Smoke = true, Fire = true, Sparkles = true}
+local disabledFx, gfxOrig, gfxToken = {}, nil, 0
+local function setLowGfx(on)
+	gfxToken = gfxToken + 1
+	local my = gfxToken
+	if not gfxOrig then
+		gfxOrig = {shadows = Lighting.GlobalShadows}
+		pcall(function() gfxOrig.deco = workspace.Terrain.Decoration end)
+		pcall(function() gfxOrig.quality = settings().Rendering.QualityLevel end)
+	end
+	pcall(function() Lighting.GlobalShadows = (not on) and gfxOrig.shadows end)
+	pcall(function() if gfxOrig.deco ~= nil then workspace.Terrain.Decoration = (not on) and gfxOrig.deco end end)
+	pcall(function()
+		if on then settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+		elseif gfxOrig.quality then settings().Rendering.QualityLevel = gfxOrig.quality end
+	end)
+	for _, e in ipairs(Lighting:GetChildren()) do
+		if e:IsA("PostEffect") then
+			pcall(function()
+				if on and e.Enabled then
+					e.Enabled = false
+					disabledFx[e] = true
+				end
+			end)
+		end
+	end
+	if not on then
+		for d in pairs(disabledFx) do
+			pcall(function() d.Enabled = true end)
+			disabledFx[d] = nil
+		end
+		return
+	end
+	task.spawn(function()
+		while Alive and my == gfxToken do
+			for i, d in ipairs(workspace:GetDescendants()) do
+				if my ~= gfxToken or not Alive then return end
+				if fxClasses[d.ClassName] then
+					pcall(function()
+						if d.Enabled then
+							d.Enabled = false
+							disabledFx[d] = true
+						end
+					end)
+				end
+				if i % 400 == 0 then task.wait() end
+			end
+			for _ = 1, 30 do
+				if my ~= gfxToken or not Alive then return end
+				task.wait(0.5)
+			end
+		end
+	end)
+end
+local function sweepSpam()
+	for _, c in ipairs(workspace:GetChildren()) do
+		if c.Name == "SlashHit" or c.Name == "DamageCounterHolder" then pcall(function() c:Destroy() end) end
+	end
+	task.spawn(function()   -- tắt luôn hiệu ứng đã có sẵn (chỉ tắt, không xoá)
+		for i, d in ipairs(workspace:GetDescendants()) do
+			if not Alive or not State.HideFx then return end
+			if d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then pcall(function() d.Enabled = false end) end
+			if i % 500 == 0 then task.wait() end
+		end
+	end)
+end
+bind(workspace.ChildAdded, function(c)
+	if State.HideFx and (c.Name == "SlashHit" or c.Name == "DamageCounterHolder") then
+		task.defer(function() pcall(function() c:Destroy() end) end)
+	end
+end)
+bind(workspace.DescendantAdded, function(d)
+	if State.HideFx and (d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Explosion")) then
+		task.defer(function() pcall(function() d:Destroy() end) end)   -- kể cả hiệu ứng di chuyển / vệt của chính mình
+	end
+end)
+local function applyRender(on) pcall(function() RunService:Set3dRenderingEnabled(not on) end) end
+local function applyFpsCap(v) if setfpscap then pcall(setfpscap, (v and v > 0) and v or 60) end end
+
+-- ===== Người chơi =====
+local function spectate(pl)
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	Run.specTok = (Run.specTok or 0) + 1
+	local tok = Run.specTok
+	local h = pl and pl.Character and pl.Character:FindFirstChildOfClass("Humanoid") or (not pl and hum())
+	if not h then
+		toast("Chưa tải nhân vật người này")
+		return
+	end
+	cam.CameraSubject = h
+	if not pl then return end
+	toast("Đang xem " .. pl.DisplayName)
+	task.spawn(function()   -- người kia thoát / chết / hồi sinh: tự theo nhân vật mới hoặc trả camera về mình, không để camera kẹt vào Humanoid đã bị huỷ
+		while Alive and Run.specTok == tok do
+			task.wait(0.4)
+			if not pl.Parent then
+				spectate(nil)
+				return
+			end
+			local cur = pl.Character and pl.Character:FindFirstChildOfClass("Humanoid")
+			local c2 = workspace.CurrentCamera
+			if cur and c2 and c2.CameraSubject ~= cur then c2.CameraSubject = cur end
+		end
+	end)
+end
+local function tpToPlayer(pl)
+	local r = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+	if not r then toast("Chưa tải nhân vật người này (có thể quá xa)") return end
+	toast(reach(r.Position + Vector3.new(3, 3, 3)) and ("Đã tới " .. pl.DisplayName) or "Dịch chuyển thất bại")
+end
+
+-- Tóm tắt thư mục Unloaded theo tên[loại]xSố lượng, để biết quái có bị game cất vào đó khi ở xa hay không
+local function unloadedSummary()
+	local unl = workspace:FindFirstChild("Unloaded")
+	if not unl then return "không có thư mục Unloaded" end
+	local kids = unl:GetChildren()
+	local cnt, order = {}, {}
+	for _, c in ipairs(kids) do
+		local key = c.Name .. "[" .. c.ClassName .. "]"
+		if not cnt[key] then
+			cnt[key] = 0
+			order[#order + 1] = key
+		end
+		cnt[key] = cnt[key] + 1
+	end
+	table.sort(order, function(a, b) return cnt[a] > cnt[b] end)
+	local parts = {}
+	for i = 1, math.min(#order, 6) do parts[i] = order[i] .. "x" .. cnt[order[i]] end
+	return string.format("%d mục: %s", #kids, #parts > 0 and table.concat(parts, ", ") or "rỗng")
+end
+
 local function hitRate()
 	if Run.fired < 1 then return 0 end
 	return math.min(100, math.floor(Run.landed / Run.fired * 100 + 0.5))
 end
 
+local function diagText()
+	local name = pickType()
+	local k = name and Known[name]
+	local loaded, aliveN = 0, 0
+	for m in pairs(mobs) do
+		if name and m.Name == name then
+			loaded = loaded + 1
+			if alive(m) then aliveN = aliveN + 1 end
+		end
+	end
+	local un = {}
+	for n, t in pairs(Unreach) do
+		if t > os.clock() then un[#un + 1] = n end
+	end
+	local unl = workspace:FindFirstChild("Unloaded")
+	local b = Run.bring
+	local qa = Q.active and string.format("%s %s/%s", tostring(Q.active.mob), tostring(Q.active.progress), tostring(Q.active.need)) or "không"
+	local gameGap = tonumber(M1.gaps and (M1.gaps[1] or M1.gaps[2])) or Config.DefaultM1Gap
+	local actualGap = math.max(Config.AttackInterval, gameGap) * math.max(1, Config.SpeedMul) * math.max(1, Run.pace)
+	return table.concat({
+		string.format("Cấp %d | chế độ %s | chọn: %s (Lv %s)", myLevel(), Config.Mode, tostring(name), tostring(k and k.level)),
+		string.format("Quái loại này: %d đang tải, %d còn sống, %d điểm spawn nhớ", loaded, aliveN, k and #k.spots or 0),
+		"Đang bỏ qua: " .. (#un > 0 and table.concat(un, ", ") or "không"),
+		string.format("Quest: %s | đang làm: %s | bảng quest nạp %d loại quái", Q.last, qa, Q.loaded),
+		string.format("QuestEvent: %s | listener=%s", Q.lastEventAt > 0 and (string.format("%.1fs trước", os.clock() - Q.lastEventAt)) or "chưa nhận được", Q.eventReady and "sẵn sàng" or "chưa nạp"),
+		string.format("TP thất bại liên tiếp: %d | lần cuối: %s", Run.tpFails, Run.lastFail),
+		string.format("Zone=%s Lock=%s CanSet=%s Sea=%s", tostring(lp:GetAttribute("CurrentZone")), tostring(lp:GetAttribute("ZoneLocked")), tostring(lp:GetAttribute("CanSetZone")), tostring(lp:GetAttribute("SeaLoading"))),
+		string.format("Streaming=%s | Unloaded=%s | isnetworkowner=%s", tostring(workspace.StreamingEnabled), tostring(unl and #unl:GetChildren() or "không có"), tostring(isnetworkowner ~= nil)),
+		"Unloaded gồm: " .. unloadedSummary(),
+		string.format("Đòn: mục tiêu %.2fs | game %.2fs | thực tế %.2fs", Config.AttackInterval, gameGap, actualGap),
+		string.format("Tầm đánh: đang %.1f / cấu hình %.1f studs | cao %.1f | trúng thật %d%% (%d/%d)", Run.reach, Config.FarmDist, Config.FarmHeight, hitRate(), Run.landed, Run.fired),
+		string.format("Gom lần cuối: ứng viên %d, vừa kéo %d, đã tụ sẵn %d, không có quyền %d, quá bán kính %d | quét spawn %d lần", b.cand, b.moved, b.held, b.notOwned, b.far, Run.sweeps),
+		string.format("Né: %s | cách bấm gần nhất: %s | đã bấm %d, lỗi %d", Dodge.how, Dodge.method, Dodge.count, Dodge.fails),
+		string.format("Nhịp tự chỉnh x%.2f | gom %d/%d | không có quyền %d | học từ Unloaded %d loại", Run.pace, b.moved + b.held, b.cand, b.notOwned, Run.learned),
+	}, "\n")
+end
+
+
+; (function()
+ local ok, e = pcall(function()
+-- Frost Farm EXT (Aurora): bay siêu tốc, vòng farm mượt, gom quái, giảm ồn, bảng màu sáng.
+-- CHƯA CHẠY THỬ trong game (chưa có môi trường Luau để biên dịch). Chạy sau core, trước UI, bọc trong pcall.
+-- Ghi đè các hàm local của core bằng phép gán: reach, walkToQuestNpc, resolveQuestNpc, farmStep, attack.
+local Fly = {scale = 1, pulls = 0, lastPull = 0, farmCo = nil, last = nil}
+Run.fly = Fly
+Config.FlySpeed = 1000      -- mặc định 1000 studs/s; thanh trượt trong tab Farm chỉnh 100-1000
+Config.TurboFloor = 0.8     -- CHƯA TINH CHỈNH: nhịp đòn tối thiểu = 80% cooldown game báo, tự lùi nếu trượt
+State.Turbo, State.AntiKick = true, true
+SAVE_CFG[#SAVE_CFG + 1] = "FlySpeed"
+SAVE_ST[#SAVE_ST + 1] = "Turbo"
+SAVE_ST[#SAVE_ST + 1] = "AntiKick"
+do
+	local okR, saved = pcall(function()
+		if isfile and readfile and isfile(SAVE_FILE) then return HttpService:JSONDecode(readfile(SAVE_FILE)) end
+	end)
+	if okR and type(saved) == "table" then
+		if type(saved.cfg) == "table" and type(saved.cfg.FlySpeed) == "number" then Config.FlySpeed = saved.cfg.FlySpeed end
+		if type(saved.st) == "table" then
+			if type(saved.st.Turbo) == "boolean" then State.Turbo = saved.st.Turbo end
+			if type(saved.st.AntiKick) == "boolean" then State.AntiKick = saved.st.AntiKick end
+		end
+	end
+end
+Config.FlySpeed = math.clamp(Config.FlySpeed, 100, 1000)
+
+-- ===== Bảng màu Aurora: xanh lam trung tính, không đen =====
+C.bg = Color3.fromRGB(66, 96, 164)
+C.side = Color3.fromRGB(50, 72, 140)
+C.card = Color3.fromRGB(78, 110, 182)
+C.card2 = Color3.fromRGB(96, 130, 204)
+C.hover = Color3.fromRGB(112, 148, 220)
+C.accent = Color3.fromRGB(150, 236, 255)
+C.red = Color3.fromRGB(255, 124, 144)
+C.good = Color3.fromRGB(104, 232, 176)
+C.text = Color3.fromRGB(246, 250, 255)
+C.sub = Color3.fromRGB(208, 221, 247)
+C.off = Color3.fromRGB(108, 128, 176)
+C.dark = Color3.fromRGB(44, 62, 122)
+
+-- ===== Bay siêu tốc =====
+local function flySpeed() return math.clamp(Config.FlySpeed * Fly.scale, 120, 1000) end
+local function notePull()
+	local now = os.clock()
+	if now - Fly.lastPull > 6 then Fly.pulls = 0 end
+	Fly.lastPull = now
+	Fly.pulls = Fly.pulls + 1
+	if Fly.pulls >= 3 then
+		Fly.pulls = 0
+		Fly.scale = math.max(0.3, Fly.scale * 0.75)
+		Run.pendingToast = "Server kéo lại, giảm tốc bay còn " .. math.floor(flySpeed()) .. " studs/s"
+	end
+end
+task.spawn(function()   -- không bị kéo lại 20 giây thì tăng dần tốc độ về mức bạn đặt
+	while Alive do
+		task.wait(5)
+		if Fly.scale < 1 and os.clock() - Fly.lastPull > 20 then Fly.scale = math.min(1, Fly.scale + 0.05) end
+	end
+end)
+
+-- Một bước bay theo thời gian thực (studs/s * dt). Vị trí thực lệch xa chỗ vừa đặt => coi là server kéo lại.
+local function stepFlight(me, goal, dt)
+	local pos = me.Position
+	if Fly.last and (pos - Fly.last).Magnitude > 40 then notePull() end
+	local delta = goal.Position - pos
+	local dist = delta.Magnitude
+	local step = flySpeed() * math.clamp(dt, 0.001, 0.05)
+	local nextPos = (dist <= step or dist < 0.05) and goal.Position or (pos + delta / dist * step)
+	me.AssemblyLinearVelocity = Vector3.zero
+	me.CFrame = CFrame.new(nextPos) * goal.Rotation
+	Fly.last = nextPos
+	return dist
+end
+
+local function streamAround(pos)
+	task.spawn(function() pcall(function() lp:RequestStreamAroundAsync(pos) end) end)
+end
+
+-- Bay thẳng tới pos (noclip bật); trả true khi tới nơi trong 6 studs.
+local function flyTravel(pos, abort)
+	local me = hrp()
+	if not me or typeof(pos) ~= "Vector3" then return false end
+	local goal = CFrame.new(pos) * me.CFrame.Rotation
+	local t0, last, lastStream, arrived = os.clock(), os.clock(), -math.huge, false
+	Fly.last = nil
+	State.TpNoclip = true
+	while Alive and not (abort and abort()) do
+		me = hrp()
+		if not me then break end
+		local now = os.clock()
+		local dt = now - last
+		last = now
+		if (me.Position - pos).Magnitude <= 6 then arrived = true break end
+		if now - t0 > 40 then break end
+		if now - lastStream > 2 then
+			lastStream = now
+			streamAround(pos)
+		end
+		stepFlight(me, goal, dt)
+		RunService.Heartbeat:Wait()
+	end
+	State.TpNoclip = false
+	Fly.last = nil
+	return arrived
+end
+
+-- Trong vòng farm: bay siêu tốc, hỏng thì quay về teleport cũ. Tab Tele (luồng khác) vẫn dùng teleport tức thì.
+local origReach = reach
+reach = function(pos)
+	if coroutine.running() ~= Fly.farmCo then return origReach(pos) end
+	if flyTravel(pos, function() return not State.Farm end) then
+		Run.tpFails = 0
+		return true
+	end
+	if not State.Farm then return false end
+	return origReach(pos)
+end
+
+-- Tới NPC quest: bay tới gần trước (qua đảo được), rồi đi bộ đoạn cuối bằng code cũ.
+local origWalk = walkToQuestNpc
+walkToQuestNpc = function(position, standalone)
+	if State.QuestWalking then return false end
+	local me = hrp()
+	if me and typeof(position) == "Vector3" then
+		local function allowed() return Alive and (standalone or (State.Farm and State.Quest)) end
+		local dest = groundPos(position, 16, 120)
+		if (dest - me.Position).Magnitude > 12 and allowed() then
+			flyTravel(dest, function() return not allowed() end)
+		end
+	end
+	return origWalk(position, standalone)
+end
+
+-- Quest không có trong bảng NPC đã biết: đoán NPC theo tên (tên quest bỏ số có trong tên NPC). CHƯA KIỂM CHỨNG.
+local origResolve = resolveQuestNpc
+resolveQuestNpc = function(entry)
+	local p, r, n = origResolve(entry)
+	if p or not entry then return p, r, n end
+	local key = string.lower(tostring(entry.key))
+	key = string.gsub(key, "%d+$", "")
+	if #key < 4 then return p, r, n end
+	local folder = workspace:FindFirstChild("NPCs", true) or NPCFolder
+	if folder then
+		for _, model in ipairs(folder:GetDescendants()) do
+			if model:IsA("Model") then
+				local norm = string.gsub(string.lower(model.Name), "[^%w]", "")
+				if string.find(norm, key, 1, true) then
+					local root = rootOf(model)
+					if root then return root.Position + root.CFrame.LookVector * 4, root, model.Name end
+				end
+			end
+		end
+	end
+	return p, r, n
+end
+
+-- ===== Đòn đánh: bám cooldown game, thử nhanh hơn tới TurboFloor khi trúng đều =====
+attack = function()
+	local now = os.clock()
+	if now < nextHit then return end
+	local tool = heldTool() or equipCombat()
+	if not tool or tool:GetAttribute("SkillBusy") or tool:GetAttribute("UsingSkill") then return end
+	hookToolConfig(tool)
+	local gap = math.max(Config.AttackInterval, Config.DefaultM1Gap)
+	if tool.Name == "Combat" then
+		local remote = tool:FindFirstChild("RemoteEvent")
+		if not remote then return end
+		combo = combo % 4 + 1
+		remote:FireServer(M1.name, combo)
+		if M1.gaps then
+			local reported = tonumber(M1.gaps[combo] or M1.gaps[1])
+			if reported and reported > 0 then gap = math.max(Config.AttackInterval, reported) end
+		end
+		if combo == 4 and Config.UseComboGap and M1.comboGap then
+			gap = math.max(Config.AttackInterval, gap + math.max(0, tonumber(M1.comboGap) or 0))
+		end
+	else
+		pcall(function() tool:Activate() end)
+	end
+	Run.fired = Run.fired + 1
+	if Run.fired < Run.paceFired then Run.paceFired, Run.paceLanded = Run.fired, Run.landed end
+	if State.AutoPace and Run.fired - Run.paceFired >= 20 then
+		local rate = (Run.landed - Run.paceLanded) / math.max(1, Run.fired - Run.paceFired)
+		if rate < 0.65 then
+			Run.pace = math.min(1.25, math.max(1, Run.pace) * 1.06)
+		elseif rate >= 0.9 and State.Turbo then
+			Run.pace = math.max(Config.TurboFloor, Run.pace * 0.96)
+		elseif Run.pace > 1 then
+			Run.pace = math.max(1, Run.pace * 0.9)
+		elseif Run.pace < 1 and rate < 0.8 then
+			Run.pace = math.min(1, Run.pace * 1.04)
+		end
+		Run.paceFired, Run.paceLanded = Run.fired, Run.landed
+	end
+	local floorPace = State.Turbo and Config.TurboFloor or 1
+	Run.attackGap = math.max(0.08, gap * math.max(floorPace, Run.pace))
+	nextHit = now + Run.attackGap
+end
+
+-- ===== Vòng farm: bay mượt theo dt, chỉ đánh khi đã tới gần, gom quái có phương án dự phòng =====
+farmStep = function()
+	Fly.farmCo = coroutine.running()
+	Fly.last = nil
+	local me, h = hrp(), hum()
+	if not (me and h) or h.Health <= 0 then task.wait(1) return end
+	if State.SafeMode then safeWait() end
+	local mob, name, why = chooseTarget()
+	if not mob then
+		if not (name and travelToType(name)) then
+			setStatus(why or "Không có mục tiêu")
+			task.wait(0.3)
+		end
+		return
+	end
+	if name ~= currentType then currentType = name end
+	if State.Quest then
+		Q.ensure(name)
+		if Q.busy then
+			setStatus("Đang nhận quest")
+			task.wait(0.1)
+			return
+		end
+	end
+	if State.Bring and State.Sweep and sweepForMobs(name, mob) then return end
+
+	local er, eh = rootOf(mob), mob:FindFirstChildOfClass("Humanoid")
+	if not er then return end
+	local look = er.CFrame.LookVector
+	local standDir = Vector3.new(-look.X, 0, -look.Z)
+	if standDir.Magnitude < 0.1 then
+		standDir = Vector3.new(me.Position.X - er.Position.X, 0, me.Position.Z - er.Position.Z)
+	end
+	standDir = standDir.Magnitude > 0.1 and standDir.Unit or Vector3.new(0, 0, 1)
+	local bringAnchor = packCenter(mob, name) or er.Position
+	local function place()
+		local base = er.Position
+		-- không kéo được quái (không có network ownership): lệch về tâm cụm tối đa 6 studs để đòn trúng nhiều con
+		if State.Bring and Run.bring.moved == 0 then
+			local off = Vector3.new(bringAnchor.X - base.X, 0, bringAnchor.Z - base.Z)
+			if off.Magnitude > 6 then off = off.Unit * 6 end
+			base = base + off
+		end
+		return CFrame.lookAt(base + standDir * Run.reach + Vector3.new(0, Config.FarmHeight, 0), er.Position)
+	end
+	local lastStepT = os.clock()
+	local function moveToFarmPose(desired)
+		local current = hrp()
+		if not current then return end
+		local t = os.clock()
+		local dt = t - lastStepT
+		lastStepT = t
+		stepFlight(current, desired, dt)
+	end
+
+	local dist = (er.Position - me.Position).Magnitude
+	if dist > Config.FarArea then
+		setStatus("Bay tới " .. name)
+		if not reach(er.Position + Vector3.new(0, Config.FarmHeight, 0)) then
+			if not State.Farm then return end
+			blacklist[mob] = os.clock() + 20
+			if Run.tpFails >= 3 and Config.Mode == "Level" then
+				markUnreachable(name, 90, "không tới được (server kéo lại)")
+				Run.tpFails = 0
+			end
+			return
+		end
+		lastStepT = os.clock()
+	end
+
+	setTargetHighlight(mob)
+	local rev, probing = Run.rev, false
+	if Run.reach > Config.FarmDist then Run.reach = Config.FarmDist end
+	local t0 = os.clock()
+	local lastBring, lastHp, lastHit, lastAdj = 0, eh and eh.Health or 0, t0, t0
+	local myHp, lastHurt, resumeAt = h.Health, 0, 0
+	while Alive and State.Farm and Run.rev == rev and alive(mob) and os.clock() - t0 < Config.KillTimeout do
+		me, h = hrp(), hum()
+		if not me or not h or h.Health <= 0 then break end
+		local now = os.clock()
+		local ratio = h.MaxHealth > 0 and h.Health / h.MaxHealth or 1
+		if State.SafeMode and ratio < Config.SafeLow then break end
+		er = rootOf(mob)
+		if not er then break end
+
+		if h.Health < myHp - 0.5 then lastHurt = now end
+		myHp = h.Health
+		if State.AutoDodge and ratio < Config.DodgeHp and (now - lastHurt < 0.8 or ratio < Config.DodgeHp * 0.5) then
+			if doDodge() then resumeAt = now + 0.3 end
+		end
+		if now >= resumeAt then moveToFarmPose(place()) else lastStepT = now end
+
+		if State.Bring and now - lastBring > 0.35 then
+			lastBring = now
+			local centre = packCenter(mob, name)
+			if centre and (centre - bringAnchor).Magnitude > 3 then bringAnchor = centre end
+			bringMobs(mob, name, bringAnchor)
+		end
+		if eh then
+			if eh.Health < lastHp then
+				addDamage(lastHp - eh.Health)
+				lastHit = now
+				Run.landed = Run.landed + 1
+			end
+			lastHp = eh.Health
+		end
+
+		local gap = (er.Position - me.Position).Magnitude
+		local near = gap <= Run.reach + Config.FarmHeight + 8
+		if not near then
+			lastHit = now   -- đang bay tới: chưa tính là trượt
+			setStatus("Bay tới " .. name)
+		else
+			if State.AutoReach then
+				local probe = 1.0 + (M1.comboGap or 0.5)
+				local sinceAdj = now - lastAdj
+				if probing then
+					if lastHit > lastAdj then
+						if sinceAdj > 2 then Run.goodReach, probing, lastAdj = Run.reach, false, now end
+					elseif sinceAdj > probe + 0.5 then
+						Run.reach = math.max(Config.FarmDistMin, Run.goodReach > 0 and Run.goodReach or Run.reach - Config.ReachStep)
+						probing, Run.reachLock, lastAdj = false, now + 20, now
+					end
+				elseif now - math.max(lastHit, lastAdj) > probe and Run.reach > Config.FarmDistMin then
+					Run.reach = math.max(Config.FarmDistMin, Run.reach - Config.ReachStep)
+					Run.goodReach, lastAdj = 0, now
+				elseif lastHit > lastAdj and sinceAdj > 2 and now >= Run.reachLock and Run.reach < Config.FarmDist then
+					Run.goodReach = Run.reach
+					Run.reach = math.min(Config.FarmDist, Run.reach + 1)
+					probing, lastAdj = true, now
+				end
+			end
+			if now - lastHit > Config.StuckTime + (State.AutoReach and 3 or 0) then
+				blacklist[mob] = now + 30
+				break
+			end
+			setStatus(string.format("Đánh %s Lv%s", name, tostring(mobLevel(mob) or "?")))
+			attack()
+			local v = er.Position - me.Position
+			if v.Magnitude > 0.1 then
+				for key, on in pairs(State.Skill) do
+					if on and skillReady(key) then task.spawn(playSkill, key, v.Unit) end
+				end
+			end
+		end
+		task.wait()
+	end
+	Fly.last = nil
+	setTargetHighlight(nil)
+	if probing and lastHit <= lastAdj and Run.goodReach > 0 then Run.reach = Run.goodReach end
+	if not alive(mob) then
+		Run.kills = Run.kills + 1
+	elseif State.Farm and os.clock() - t0 >= Config.KillTimeout then
+		blacklist[mob] = os.clock() + 30
+	end
+end
+
+-- ===== Gom quái: xin quyền vật lý (nếu executor có), KHÔNG đổi kích thước quái =====
+local function claimPhysics()
+	pcall(function()
+		if sethiddenproperty then
+			sethiddenproperty(lp, "SimulationRadius", 1e9)
+			sethiddenproperty(lp, "MaximumSimulationRadius", 1e9)
+		end
+	end)
+	pcall(function()
+		if setsimulationradius then setsimulationradius(1e9, 1e9) end
+	end)
+end
+task.spawn(function()
+	while Alive do
+		if State.Farm and State.Bring then claimPhysics() end
+		task.wait(5)
+	end
+end)
+
+-- ===== Giảm tiếng ồn khi đánh: tắt tiếng ngay khi âm thanh đòn/va chạm xuất hiện =====
+local quietKeys = {"hit", "slash", "swing", "punch", "attack", "combat", "m1", "damage", "impact", "whoosh", "kick", "crit", "slam", "strike", "sword"}
+local function muteSound(s)
+	if mutedCombatVolumes[s] == nil then mutedCombatVolumes[s] = s.Volume end
+	if s.Volume ~= 0 then s.Volume = 0 end
+end
+local function isCombatSound(s)
+	if s.Looped then return false end   -- nhạc nền thường lặp
+	if s:IsDescendantOf(EnemiesFolder) then return true end
+	local c = char()
+	if c then
+		local tool = s:FindFirstAncestorOfClass("Tool")
+		if tool and tool.Parent == c then return true end
+	end
+	local label = string.lower(s.Name .. " " .. (s.Parent and s.Parent.Name or ""))
+	for _, k in ipairs(quietKeys) do
+		if string.find(label, k, 1, true) then return true end
+	end
+	return false
+end
+local function onSoundAdded(d)
+	if Alive and State.QuietCombat and d:IsA("Sound") then
+		pcall(function()
+			if isCombatSound(d) then muteSound(d) end
+		end)
+	end
+end
+bind(workspace.DescendantAdded, onSoundAdded)
+pcall(function() bind(game:GetService("SoundService").DescendantAdded, onSoundAdded) end)
+pcall(function()
+	local pg = lp:FindFirstChildOfClass("PlayerGui")
+	if pg then bind(pg.DescendantAdded, onSoundAdded) end
+end)
+task.spawn(function()   -- quét định kỳ âm thanh có sẵn trên quái
+	while Alive do
+		task.wait(1.5)
+		if State.QuietCombat then
+			pcall(function()
+				local n = 0
+				for _, d in ipairs(EnemiesFolder:GetDescendants()) do
+					n = n + 1
+					if n % 300 == 0 then task.wait() end
+					if d:IsA("Sound") and mutedCombatVolumes[d] == nil and not d.Looped then muteSound(d) end
+				end
+			end)
+		end
+	end
+end)
+
+-- ===== Chặn Kick gọi từ client (server kick thì không chặn được) =====
+if hookmetamethod and getnamecallmethod then
+	local oldNC
+	oldNC = hookmetamethod(game, "__namecall", function(self, ...)
+		if Alive and State.AntiKick and self == lp and not (checkcaller and checkcaller()) then
+			local method = getnamecallmethod()
+			if type(method) == "string" and string.lower(method) == "kick" then return nil end
+		end
+		return oldNC(self, ...)
+	end)
+end
+
+ end)
+ if not ok then warn("[Cày Tuyết] frostfarm_ext.lua lỗi chạy: " .. tostring(e)) end
+end)()
+
+; (function()
+ local ok, e = pcall(function()
+-- Frost Farm EXT2: định vị (ESP) nhiều loại, cửa hàng mua trực tiếp (học lệnh mua từ 1 lần mua tay), tự lưu cài đặt.
+-- CHƯA CHẠY THỬ trong game. Chạy sau ext, trước UI, bọc trong pcall.
+-- Không có dữ liệu remote mua hàng trong kho: Shop chỉ gọi lệnh mà chính bạn đã mua tay (học mẫu), không tự bịa tên remote.
+State.AutoDodge, State.SafeMode, State.ESP, State.FruitESP = false, false, false, false
+local ESP_KEYS = {"EspMob", "EspBoss", "EspPlayer", "EspNpc", "EspFruit", "EspChest", "EspHp", "EspGlow"}
+for _, k in ipairs(ESP_KEYS) do
+	State[k] = (k == "EspHp" or k == "EspGlow")
+	SAVE_ST[#SAVE_ST + 1] = k
+end
+do
+	local okR, saved = pcall(function()
+		if isfile and readfile and isfile(SAVE_FILE) then return HttpService:JSONDecode(readfile(SAVE_FILE)) end
+	end)
+	if okR and type(saved) == "table" and type(saved.st) == "table" then
+		for _, k in ipairs(ESP_KEYS) do
+			if type(saved.st[k]) == "boolean" then State[k] = saved.st[k] end
+		end
+	end
+end
+
+-- Tự lưu cài đặt mỗi 20 giây (đã bỏ nút Lưu/Nạp)
+task.spawn(function()
+	while Alive do
+		task.wait(20)
+		pcall(saveSettings)
+	end
+end)
+
+-- ===== Định vị (ESP) =====
+local Esp = {count = {}}
+Run.esp = Esp
+local espTags, espHl = {}, {}
+local ESP_COL = {
+	mob = Color3.fromRGB(255, 176, 96), boss = Color3.fromRGB(255, 96, 116), player = Color3.fromRGB(116, 222, 255),
+	npc = Color3.fromRGB(156, 255, 176), fruit = Color3.fromRGB(255, 226, 150), chest = Color3.fromRGB(255, 190, 250),
+}
+local function dropTag(inst)
+	local e = espTags[inst]
+	if e then
+		pcall(function() e.gui:Destroy() end)
+		espTags[inst] = nil
+	end
+end
+local function dropGlow(inst)
+	local h = espHl[inst]
+	if h then
+		pcall(function() h:Destroy() end)
+		espHl[inst] = nil
+	end
+end
+local function dropAll()
+	local a = {}
+	for inst in pairs(espTags) do a[#a + 1] = inst end
+	for _, inst in ipairs(a) do dropTag(inst) end
+	a = {}
+	for inst in pairs(espHl) do a[#a + 1] = inst end
+	for _, inst in ipairs(a) do dropGlow(inst) end
+end
+local function charOfPlayer(pl)
+	local cs = workspace:FindFirstChild("Characters")
+	return (cs and cs:FindFirstChild(pl.Name)) or pl.Character
+end
+
+local npcCache, npcAt = {}, -math.huge
+local function refreshNpcCache()
+	npcAt = os.clock()
+	local list = {}
+	local folder = workspace:FindFirstChild("NPCs", true) or NPCFolder
+	if folder then
+		local function addModel(d)
+			if d:IsA("Model") then
+				local r = rootOf(d)
+				if r and #list < 150 then list[#list + 1] = {model = d, root = r} end
+			end
+		end
+		for _, d in ipairs(folder:GetChildren()) do
+			addModel(d)
+			if d:IsA("Folder") then
+				for _, d2 in ipairs(d:GetChildren()) do addModel(d2) end
+			end
+		end
+	end
+	npcCache = list
+end
+
+-- Rương: khớp theo tên chứa "chest"/"rương". CHƯA KIỂM CHỨNG tên thật của game.
+local chestSet, chestScanned = setmetatable({}, {__mode = "k"}), false
+local function chestNode(inst)
+	if not (inst:IsA("Model") or inst:IsA("BasePart")) then return nil end
+	local n = string.lower(inst.Name)
+	if not (string.find(n, "chest", 1, true) or string.find(n, "rương", 1, true)) then return nil end
+	if inst:IsA("BasePart") then
+		local m = inst:FindFirstAncestorOfClass("Model")
+		if m and string.find(string.lower(m.Name), "chest", 1, true) then return m end
+	end
+	return inst
+end
+local function scanChests()
+	chestScanned = true
+	task.spawn(function()
+		local n = 0
+		for _, inst in ipairs(workspace:GetDescendants()) do
+			n = n + 1
+			if n % 2000 == 0 then task.wait() end
+			local node = chestNode(inst)
+			if node then chestSet[node] = true end
+		end
+	end)
+end
+bind(workspace.DescendantAdded, function(inst)
+	if State.EspChest then
+		pcall(function()
+			local node = chestNode(inst)
+			if node then chestSet[node] = true end
+		end)
+	end
+end)
+
+local function espPut(keep, inst, root, line1, line2, color)
+	keep[inst] = true
+	local e = espTags[inst]
+	if not e or not e.gui.Parent then
+		if e then pcall(function() e.gui:Destroy() end) end
+		local bb = mk("BillboardGui", {Name = "DinhVi", Size = UDim2.fromOffset(190, 36), AlwaysOnTop = true, StudsOffset = Vector3.new(0, 3.2, 0), Adornee = root, ResetOnSpawn = false}, gui)
+		local lb = mk("TextLabel", {BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), TextColor3 = color, TextStrokeTransparency = 0.35,
+			TextStrokeColor3 = Color3.new(0, 0, 0), Font = Enum.Font.GothamBold, TextSize = 12}, bb)
+		e = {gui = bb, label = lb}
+		espTags[inst] = e
+	end
+	e.gui.Adornee = root
+	e.label.TextColor3 = color
+	e.label.Text = line1 .. "\n" .. line2
+end
+
+local function espUpdate()
+	local me = hrp()
+	local want = State.EspMob or State.EspBoss or State.EspPlayer or State.EspNpc or State.EspFruit or State.EspChest
+	if not (me and want) then
+		dropAll()
+		Esp.count = {}
+		return
+	end
+	local pos, range = me.Position, Config.EspRange
+	local keep, glow = {}, {}
+	local count = {mob = 0, boss = 0, player = 0, npc = 0, fruit = 0, chest = 0}
+	local function consider(kind, inst, root, line1, ratio, maxRange)
+		local d = (root.Position - pos).Magnitude
+		if d > maxRange then return end
+		count[kind] = count[kind] + 1
+		if count[kind] > Config.EspMax then return end
+		local line2 = string.format("%dm", math.floor(d))
+		if ratio and State.EspHp then line2 = string.format("%d%% máu  ·  %s", math.floor(ratio * 100 + 0.5), line2) end
+		espPut(keep, inst, root, line1, line2, ESP_COL[kind])
+		glow[#glow + 1] = {inst = inst, color = ESP_COL[kind], d = d}
+	end
+	if State.EspMob or State.EspBoss then
+		for m in pairs(mobs) do
+			if alive(m) then
+				local boss = isBoss(m)
+				if (boss and State.EspBoss) or (not boss and State.EspMob) then
+					local h = m:FindFirstChildOfClass("Humanoid")
+					local ratio = (h and h.MaxHealth > 0) and (h.Health / h.MaxHealth) or nil
+					local line1 = boss and ("BOSS  " .. m.Name) or string.format("%s  Cấp %s", m.Name, tostring(mobLevel(m) or "?"))
+					consider(boss and "boss" or "mob", m, rootOf(m), line1, ratio, boss and range * 2 or range)
+				end
+			end
+		end
+	end
+	if State.EspPlayer then
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= lp then
+				local c = charOfPlayer(pl)
+				local r = c and c:FindFirstChild("HumanoidRootPart")
+				if r then
+					local h = c:FindFirstChildOfClass("Humanoid")
+					local lvObj = pl:FindFirstChild("Level")
+					local lv = (lvObj and lvObj:IsA("ValueBase")) and lvObj.Value or "?"
+					local ratio = (h and h.MaxHealth > 0) and (h.Health / h.MaxHealth) or nil
+					consider("player", c, r, string.format("%s  Cấp %s", pl.DisplayName, tostring(lv)), ratio, range * 1.5)
+				end
+			end
+		end
+	end
+	if State.EspNpc then
+		if os.clock() - npcAt > 3 then refreshNpcCache() end
+		for _, n in ipairs(npcCache) do
+			if n.model.Parent and n.root.Parent then consider("npc", n.model, n.root, "NPC  " .. n.model.Name, nil, range) end
+		end
+	end
+	if State.EspFruit then
+		if not fruitCacheReady then buildFruitCache() end
+		for node in pairs(fruitCandidates) do
+			if node and node.Parent then
+				local root = fruitRoot(node)
+				if root then consider("fruit", node, root, "TRÁI  " .. node.Name, nil, range * 2) end
+			end
+		end
+	end
+	if State.EspChest then
+		if not chestScanned then scanChests() end
+		for node in pairs(chestSet) do
+			if node and node.Parent then
+				local root = node:IsA("BasePart") and node or rootOf(node) or node:FindFirstChildWhichIsA("BasePart", true)
+				if root then consider("chest", node, root, "RƯƠNG  " .. node.Name, nil, range) end
+			end
+		end
+	end
+	local stale = {}
+	for inst in pairs(espTags) do
+		if not keep[inst] then stale[#stale + 1] = inst end
+	end
+	for _, inst in ipairs(stale) do dropTag(inst) end
+	local gkeep = {}
+	if State.EspGlow then
+		table.sort(glow, function(a, b) return a.d < b.d end)
+		for i = 1, math.min(#glow, 20) do
+			local g = glow[i]
+			gkeep[g.inst] = true
+			local h = espHl[g.inst]
+			if not h or not h.Parent then
+				if h then pcall(function() h:Destroy() end) end
+				h = mk("Highlight", {FillColor = g.color, OutlineColor = g.color, FillTransparency = 0.82, OutlineTransparency = 0.1,
+					DepthMode = Enum.HighlightDepthMode.AlwaysOnTop, Adornee = g.inst}, gui)
+				espHl[g.inst] = h
+			end
+		end
+	end
+	local gstale = {}
+	for inst in pairs(espHl) do
+		if not gkeep[inst] then gstale[#gstale + 1] = inst end
+	end
+	for _, inst in ipairs(gstale) do dropGlow(inst) end
+	Esp.count = count
+end
+task.spawn(function()
+	while Alive do
+		pcall(espUpdate)
+		task.wait(0.35)
+	end
+end)
+
+
+ end)
+ if not ok then warn("[Cày Tuyết] frostfarm_ext2.lua lỗi chạy: " .. tostring(e)) end
+end)()
+
+; (function()
+ local ok, e = pcall(function()
+-- Frost Farm EXT3: nhịp đòn cố định 0,10s, vòng farm gom quái nhanh hơn, học NPC quest, tự thoát kẹt, tự nhặt trái, xuất dữ liệu/mã game.
+-- CHƯA CHẠY THỬ trong game. Chạy sau ext2, trước UI. Ghi đè attack và farmStep của ext (bản trong ext trở thành dự phòng khi ext3 lỗi).
+local Fly = Run.fly
+if not Fly then error("thiếu frostfarm_ext (Run.fly)") end
+
+Config.HitGap = 0.10     -- nhịp đòn cố định, giây
+State.FixedRate, State.PaceAdapt, State.AutoFruit = true, false, false
+SAVE_CFG[#SAVE_CFG + 1] = "HitGap"
+for _, k in ipairs({"FixedRate", "PaceAdapt", "AutoFruit"}) do SAVE_ST[#SAVE_ST + 1] = k end
+do
+	local okR, saved = pcall(function()
+		if isfile and readfile and isfile(SAVE_FILE) then return HttpService:JSONDecode(readfile(SAVE_FILE)) end
+	end)
+	if okR and type(saved) == "table" then
+		if type(saved.cfg) == "table" and type(saved.cfg.HitGap) == "number" then Config.HitGap = saved.cfg.HitGap end
+		if type(saved.st) == "table" then
+			for _, k in ipairs({"FixedRate", "PaceAdapt", "AutoFruit"}) do
+				if type(saved.st[k]) == "boolean" then State[k] = saved.st[k] end
+			end
+		end
+	end
+end
+Config.HitGap = math.clamp(Config.HitGap, 0.05, 0.5)
+Run.t0, Run.farmSecs, Run.questDone, Run.fruitTaken = os.clock(), 0, 0, 0
+
+-- ===== Bay (bản sao nhỏ dùng chung trạng thái Run.fly với ext) =====
+local function flySpeed() return math.clamp(Config.FlySpeed * Fly.scale, 120, 1000) end
+local function notePull()
+	local now = os.clock()
+	if now - Fly.lastPull > 6 then Fly.pulls = 0 end
+	Fly.lastPull = now
+	Fly.pulls = Fly.pulls + 1
+	if Fly.pulls >= 3 then
+		Fly.pulls = 0
+		Fly.scale = math.max(0.3, Fly.scale * 0.75)
+		Run.pendingToast = "Server kéo lại, giảm tốc bay còn " .. math.floor(flySpeed()) .. " studs/giây"
+	end
+end
+local function stepFlight(me, goal, dt)
+	local pos = me.Position
+	if Fly.last and (pos - Fly.last).Magnitude > 40 then notePull() end
+	local delta = goal.Position - pos
+	local dist = delta.Magnitude
+	local step = flySpeed() * math.clamp(dt, 0.001, 0.05)
+	local nextPos = (dist <= step or dist < 0.05) and goal.Position or (pos + delta / dist * step)
+	me.AssemblyLinearVelocity = Vector3.zero
+	me.CFrame = CFrame.new(nextPos) * goal.Rotation
+	Fly.last = nextPos
+	return dist
+end
+
+-- ===== Đòn đánh: nhịp cố định (mặc định 0,10s, bỏ qua thời gian hồi game báo) hoặc chế độ thích ứng =====
+attack = function()
+	local now = os.clock()
+	if now < nextHit then return end
+	local tool = heldTool() or equipCombat()
+	if not tool or tool:GetAttribute("SkillBusy") or tool:GetAttribute("UsingSkill") then return end
+	hookToolConfig(tool)
+	local fixed = State.FixedRate
+	local gap = math.max(Config.AttackInterval, Config.DefaultM1Gap)
+	if tool.Name == "Combat" then
+		local remote = tool:FindFirstChild("RemoteEvent")
+		if not remote then return end
+		combo = combo % 4 + 1
+		remote:FireServer(M1.name, combo)
+		if not fixed then
+			if M1.gaps then
+				local reported = tonumber(M1.gaps[combo] or M1.gaps[1])
+				if reported and reported > 0 then gap = math.max(Config.AttackInterval, reported) end
+			end
+			if combo == 4 and Config.UseComboGap and M1.comboGap then
+				gap = math.max(Config.AttackInterval, gap + math.max(0, tonumber(M1.comboGap) or 0))
+			end
+		end
+	else
+		pcall(function() tool:Activate() end)
+	end
+	Run.fired = Run.fired + 1
+	if Run.fired < Run.paceFired then Run.paceFired, Run.paceLanded = Run.fired, Run.landed end
+	if State.PaceAdapt and Run.fired - Run.paceFired >= 20 then
+		local rate = (Run.landed - Run.paceLanded) / math.max(1, Run.fired - Run.paceFired)
+		local lowRate, maxPace = fixed and 0.35 or 0.65, fixed and 3 or 1.25
+		if rate < lowRate then
+			Run.pace = math.min(maxPace, math.max(1, Run.pace) * 1.08)
+		elseif (not fixed) and rate >= 0.9 and State.Turbo then
+			Run.pace = math.max(Config.TurboFloor, Run.pace * 0.96)
+		elseif Run.pace > 1 then
+			Run.pace = math.max(1, Run.pace * 0.9)
+		elseif Run.pace < 1 and rate < 0.8 then
+			Run.pace = math.min(1, Run.pace * 1.04)
+		end
+		Run.paceFired, Run.paceLanded = Run.fired, Run.landed
+	end
+	if fixed then
+		Run.attackGap = math.max(0.05, Config.HitGap * (State.PaceAdapt and Run.pace or 1))
+	else
+		local floorPace = State.Turbo and Config.TurboFloor or 1
+		Run.attackGap = math.max(0.08, gap * math.max(floorPace, State.PaceAdapt and Run.pace or 1))
+	end
+	nextHit = now + Run.attackGap
+end
+
+-- ===== Vòng farm: gom lại quái mỗi 0,12s, chỉ đánh khi đã tới gần =====
+farmStep = function()
+	Fly.farmCo = coroutine.running()
+	Fly.last = nil
+	local me, h = hrp(), hum()
+	if not (me and h) or h.Health <= 0 then task.wait(1) return end
+	local mob, name, why = chooseTarget()
+	if not mob then
+		if not (name and travelToType(name)) then
+			setStatus(why or "Không có mục tiêu")
+			task.wait(0.3)
+		end
+		return
+	end
+	if name ~= currentType then currentType = name end
+	if State.Quest then
+		Q.ensure(name)
+		if Q.busy then
+			setStatus("Đang nhận nhiệm vụ")
+			task.wait(0.1)
+			return
+		end
+	end
+	if State.Bring and State.Sweep and sweepForMobs(name, mob) then return end
+
+	local er, eh = rootOf(mob), mob:FindFirstChildOfClass("Humanoid")
+	if not er then return end
+	local look = er.CFrame.LookVector
+	local standDir = Vector3.new(-look.X, 0, -look.Z)
+	if standDir.Magnitude < 0.1 then
+		standDir = Vector3.new(me.Position.X - er.Position.X, 0, me.Position.Z - er.Position.Z)
+	end
+	standDir = standDir.Magnitude > 0.1 and standDir.Unit or Vector3.new(0, 0, 1)
+	local bringAnchor = packCenter(mob, name) or er.Position
+	local function place()
+		local base = er.Position
+		if State.Bring and Run.bring.moved == 0 then
+			local off = Vector3.new(bringAnchor.X - base.X, 0, bringAnchor.Z - base.Z)
+			if off.Magnitude > 6 then off = off.Unit * 6 end
+			base = base + off
+		end
+		return CFrame.lookAt(base + standDir * Run.reach + Vector3.new(0, Config.FarmHeight, 0), er.Position)
+	end
+	local lastStepT = os.clock()
+	local function moveToFarmPose(desired)
+		local current = hrp()
+		if not current then return end
+		local t = os.clock()
+		local dt = t - lastStepT
+		lastStepT = t
+		stepFlight(current, desired, dt)
+	end
+
+	local dist = (er.Position - me.Position).Magnitude
+	if dist > Config.FarArea then
+		setStatus("Bay tới " .. name)
+		if not reach(er.Position + Vector3.new(0, Config.FarmHeight, 0)) then
+			if not State.Farm then return end
+			blacklist[mob] = os.clock() + 20
+			if Run.tpFails >= 3 and Config.Mode == "Level" then
+				markUnreachable(name, 90, "không tới được (server kéo lại)")
+				Run.tpFails = 0
+			end
+			return
+		end
+		lastStepT = os.clock()
+	end
+
+	setTargetHighlight(mob)
+	local rev, probing = Run.rev, false
+	if Run.reach > Config.FarmDist then Run.reach = Config.FarmDist end
+	local t0 = os.clock()
+	local lastBring, lastHp, lastHit, lastAdj = 0, eh and eh.Health or 0, t0, t0
+	while Alive and State.Farm and Run.rev == rev and alive(mob) and os.clock() - t0 < Config.KillTimeout do
+		me, h = hrp(), hum()
+		if not me or not h or h.Health <= 0 then break end
+		local now = os.clock()
+		er = rootOf(mob)
+		if not er then break end
+		moveToFarmPose(place())
+
+		if State.Bring and now - lastBring > 0.12 then
+			lastBring = now
+			local centre = packCenter(mob, name)
+			if centre and (centre - bringAnchor).Magnitude > 3 then bringAnchor = centre end
+			bringMobs(mob, name, bringAnchor)
+		end
+		if eh then
+			if eh.Health < lastHp then
+				addDamage(lastHp - eh.Health)
+				lastHit = now
+				Run.landed = Run.landed + 1
+			end
+			lastHp = eh.Health
+		end
+
+		local gap = (er.Position - me.Position).Magnitude
+		local near = gap <= Run.reach + Config.FarmHeight + 8
+		if not near then
+			lastHit = now
+			setStatus("Bay tới " .. name)
+		else
+			if State.AutoReach then
+				local probe = 1.0 + (M1.comboGap or 0.5)
+				local sinceAdj = now - lastAdj
+				if probing then
+					if lastHit > lastAdj then
+						if sinceAdj > 2 then Run.goodReach, probing, lastAdj = Run.reach, false, now end
+					elseif sinceAdj > probe + 0.5 then
+						Run.reach = math.max(Config.FarmDistMin, Run.goodReach > 0 and Run.goodReach or Run.reach - Config.ReachStep)
+						probing, Run.reachLock, lastAdj = false, now + 20, now
+					end
+				elseif now - math.max(lastHit, lastAdj) > probe and Run.reach > Config.FarmDistMin then
+					Run.reach = math.max(Config.FarmDistMin, Run.reach - Config.ReachStep)
+					Run.goodReach, lastAdj = 0, now
+				elseif lastHit > lastAdj and sinceAdj > 2 and now >= Run.reachLock and Run.reach < Config.FarmDist then
+					Run.goodReach = Run.reach
+					Run.reach = math.min(Config.FarmDist, Run.reach + 1)
+					probing, lastAdj = true, now
+				end
+			end
+			if now - lastHit > Config.StuckTime + (State.AutoReach and 3 or 0) then
+				blacklist[mob] = now + 30
+				break
+			end
+			setStatus(string.format("Đánh %s (cấp %s)", name, tostring(mobLevel(mob) or "?")))
+			attack()
+			local v = er.Position - me.Position
+			if v.Magnitude > 0.1 then
+				for key, on in pairs(State.Skill) do
+					if on and skillReady(key) then task.spawn(playSkill, key, v.Unit) end
+				end
+			end
+		end
+		task.wait()
+	end
+	Fly.last = nil
+	setTargetHighlight(nil)
+	if probing and lastHit <= lastAdj and Run.goodReach > 0 then Run.reach = Run.goodReach end
+	if not alive(mob) then
+		Run.kills = Run.kills + 1
+	elseif State.Farm and os.clock() - t0 >= Config.KillTimeout then
+		blacklist[mob] = os.clock() + 30
+	end
+end
+
+-- Xin quyền vật lý thường xuyên hơn khi đang gom (2 giây/lần); không đổi kích thước quái
+task.spawn(function()
+	while Alive do
+		if State.Farm and State.Bring then
+			pcall(function()
+				if sethiddenproperty then
+					sethiddenproperty(lp, "SimulationRadius", 1e9)
+					sethiddenproperty(lp, "MaximumSimulationRadius", 1e9)
+				end
+				if setsimulationradius then setsimulationradius(1e9, 1e9) end
+			end)
+		end
+		task.wait(2)
+	end
+end)
+
+-- ===== Thống kê phiên, nhiệm vụ xong, tự thoát kẹt =====
+task.spawn(function()
+	local lastKills, lastT = Run.kills, os.clock()
+	while Alive do
+		task.wait(1)
+		if State.Farm then
+			Run.farmSecs = Run.farmSecs + 1
+			if Run.kills ~= lastKills then
+				lastKills, lastT = Run.kills, os.clock()
+			elseif os.clock() - lastT > 60 then
+				if currentType then Unreach[currentType] = os.clock() + 45 end
+				currentType = nil
+				Run.rev = Run.rev + 1
+				Q.nextTry = 0
+				Run.pendingToast = "Kẹt 60 giây không hạ được quái: đổi mục tiêu"
+				lastT = os.clock()
+			end
+		else
+			lastKills, lastT = Run.kills, os.clock()
+		end
+	end
+end)
+do
+	local qe = Remotes:FindFirstChild("QuestEvent")
+	if qe and qe:IsA("RemoteEvent") then
+		bind(qe.OnClientEvent, function(kind)
+			if kind == "Complete" then Run.questDone = Run.questDone + 1 end
+		end)
+	end
+end
+
+-- ===== Học vị trí NPC quest từ lần bạn nhận quest bằng tay (lưu CayTuyet_npc.json) =====
+local NPC_FILE = "CayTuyet_npc.json"
+local function saveNpc()
+	if not writefile then return end
+	local d = {}
+	for k, p in pairs(Q.npc) do d[k] = {p.X, p.Y, p.Z} end
+	pcall(writefile, NPC_FILE, HttpService:JSONEncode(d))
+end
+do
+	local okN, d = pcall(function()
+		if isfile and readfile and isfile(NPC_FILE) then return HttpService:JSONDecode(readfile(NPC_FILE)) end
+	end)
+	if okN and type(d) == "table" then
+		for k, a in pairs(d) do
+			if type(k) == "string" and type(a) == "table" and type(a[1]) == "number" and type(a[2]) == "number" and type(a[3]) == "number" and Q.npc[k] == nil then
+				Q.npc[k] = Vector3.new(a[1], a[2], a[3])
+			end
+		end
+	end
+end
+if hookmetamethod and getnamecallmethod then
+	local oldQ
+	oldQ = hookmetamethod(game, "__namecall", function(self, ...)
+		if Alive and R.QuestRequest and self == R.QuestRequest and not (checkcaller and checkcaller()) then
+			if getnamecallmethod() == "InvokeServer" then
+				local a, b = ...
+				if a == "StartQuest" and type(b) == "table" and type(b.Table) == "string" then
+					local me = hrp()
+					if me and Q.npc[b.Table] == nil then
+						Q.npc[b.Table] = me.Position
+						Run.pendingToast = "Đã học vị trí NPC quest " .. b.Table
+						task.defer(saveNpc)
+					end
+				end
+			end
+		end
+		return oldQ(self, ...)
+	end)
+end
+
+-- ===== Tự nhặt trái cây (THỬ NGHIỆM, chưa kiểm chứng cách game cho nhặt): dịch tới, bấm ProximityPrompt hoặc chạm =====
+local fruitTried = setmetatable({}, {__mode = "k"})
+task.spawn(function()
+	while Alive do
+		task.wait(1.5)
+		if State.AutoFruit and hrp() then
+			pcall(function()
+				if not fruitCacheReady then buildFruitCache() end
+				local me = hrp()
+				local best, bd, broot
+				for node in pairs(fruitCandidates) do
+					if node and node.Parent and (fruitTried[node] or 0) < os.clock() then
+						local root = fruitRoot(node)
+						if root then
+							local d = (root.Position - me.Position).Magnitude
+							if d <= Config.EspRange * 2 and (not bd or d < bd) then best, bd, broot = node, d, root end
+						end
+					end
+				end
+				if best then
+					fruitTried[best] = os.clock() + 15
+					Run.pendingToast = "Đang nhặt trái: " .. best.Name
+					if reach(broot.Position + Vector3.new(0, 3, 0)) then
+						task.wait(0.2)
+						local prompt = best:FindFirstChildWhichIsA("ProximityPrompt", true)
+						if prompt and fireproximityprompt then
+							pcall(fireproximityprompt, prompt)
+						elseif firetouchinterest and hrp() then
+							pcall(function()
+								firetouchinterest(hrp(), broot, 0)
+								task.wait(0.1)
+								firetouchinterest(hrp(), broot, 1)
+							end)
+						end
+						Run.fruitTaken = Run.fruitTaken + 1
+					end
+				end
+			end)
+		end
+	end
+end)
+
+
+ end)
+ if not ok then warn("[Cày Tuyết] frostfarm_ext3.lua lỗi chạy: " .. tostring(e)) end
+end)()
+
+; (function()
+ local ok, e = pcall(function()
+-- Frost Farm EXT4: bảo vệ nhiều lớp (chống văng, tự vào lại, nhật ký remote nghi vấn) + nhịp đánh tự dò và dao động.
+-- CHƯA CHẠY THỬ trong game. Chạy sau ext3, trước UI.
+-- GIỚI HẠN: client không chặn được Kick do SERVER gọi và không né được kiểm tra phía server; ở đây không có dữ liệu game về cơ chế phát hiện nên không bịa "bypass".
+local Guard = {blocked = 0, last = "chưa có sự kiện", log = {}, suspects = {}, suspectN = 0, disconnects = 0, rejoins = {}}
+Run.guard = Guard
+State.AutoRejoin, State.BlockReports, State.AutoCal = true, false, true
+Config.Jitter = 0.12
+local ST4, CFG4 = {"AutoRejoin", "BlockReports", "AutoCal"}, {"Jitter"}
+for _, k in ipairs(ST4) do SAVE_ST[#SAVE_ST + 1] = k end
+for _, k in ipairs(CFG4) do SAVE_CFG[#SAVE_CFG + 1] = k end
+do
+	local okR, saved = pcall(function()
+		if isfile and readfile and isfile(SAVE_FILE) then return HttpService:JSONDecode(readfile(SAVE_FILE)) end
+	end)
+	if okR and type(saved) == "table" then
+		if type(saved.st) == "table" then
+			for _, k in ipairs(ST4) do
+				if type(saved.st[k]) == "boolean" then State[k] = saved.st[k] end
+			end
+		end
+		if type(saved.cfg) == "table" then
+			for _, k in ipairs(CFG4) do
+				if type(saved.cfg[k]) == "number" then Config[k] = saved.cfg[k] end
+			end
+		end
+	end
+end
+Config.Jitter = math.clamp(Config.Jitter, 0, 0.3)
+
+local LOG_FILE = "CayTuyet_baove.log"
+local function logG(msg)
+	local line = os.date("%H:%M:%S") .. "  " .. msg
+	Guard.last = msg
+	Guard.log[#Guard.log + 1] = line
+	if #Guard.log > 60 then table.remove(Guard.log, 1) end
+	if appendfile then pcall(appendfile, LOG_FILE, line .. "\n") end
+end
+
+-- ===== Lớp 1: namecall (Kick của người chơi, Shutdown, remote nghi vấn) =====
+local SUSPECT = {"kick", "ban", "cheat", "exploit", "detect", "anticheat", "violation", "suspicious", "hack"}
+local remoteVerdict = setmetatable({}, {__mode = "k"})
+local function suspicious(remote)
+	local v = remoteVerdict[remote]
+	if v ~= nil then return v end
+	v = false
+	local ok, nm = pcall(function() return string.lower(remote.Name) end)
+	if ok then
+		for _, w in ipairs(SUSPECT) do
+			if string.find(nm, w, 1, true) then
+				v = true
+				break
+			end
+		end
+	end
+	remoteVerdict[remote] = v
+	return v
+end
+if hookmetamethod and getnamecallmethod then
+	local oldG
+	oldG = hookmetamethod(game, "__namecall", function(self, ...)
+		if Alive and State.AntiKick then
+			local method = getnamecallmethod()
+			if method == "Kick" and self == lp then
+				if not (checkcaller and checkcaller()) then
+					local reason = ...
+					Guard.blocked = Guard.blocked + 1
+					logG("Chặn Kick từ script game, lý do: " .. tostring(reason))
+					return nil
+				end
+			elseif method == "Shutdown" and self == game then
+				if not (checkcaller and checkcaller()) then
+					Guard.blocked = Guard.blocked + 1
+					logG("Chặn game:Shutdown() từ script game")
+					return nil
+				end
+			elseif (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" and suspicious(self) then
+				if not (checkcaller and checkcaller()) then
+					local nm = self.Name
+					Guard.suspects[nm] = (Guard.suspects[nm] or 0) + 1
+					Guard.suspectN = Guard.suspectN + 1
+					if Guard.suspects[nm] == 1 then logG("Remote nghi vấn " .. nm .. " (" .. method .. ")") end
+					if State.BlockReports then
+						Guard.blocked = Guard.blocked + 1
+						return nil
+					end
+				end
+			end
+		end
+		return oldG(self, ...)
+	end)
+end
+
+-- ===== Lớp 2: hookfunction trên hàm Kick (bắt cả dạng gọi lp.Kick(lp)) =====
+if hookfunction then
+	local okK, kickFn = pcall(function() return lp.Kick end)
+	if okK and type(kickFn) == "function" then
+		local oldKick
+		local okH = pcall(function()
+			oldKick = hookfunction(kickFn, function(self, ...)
+				if Alive and State.AntiKick and self == lp and not (checkcaller and checkcaller()) then
+					local reason = ...
+					Guard.blocked = Guard.blocked + 1
+					logG("Chặn Kick (hookfunction), lý do: " .. tostring(reason))
+					return nil
+				end
+				return oldKick(self, ...)
+			end)
+		end)
+		if not okH then logG("Executor không hook được hàm Kick, chỉ còn lớp namecall") end
+	end
+end
+
+-- ===== Lớp 3: bị ngắt kết nối (kick từ server) => ghi lý do, tự vào lại và tự bật cày lại =====
+local GS = game:GetService("GuiService")
+local REJOIN_FILE = "CayTuyet_rejoin.json"
+local function readRejoins()
+	local list = {}
+	local ok, d = pcall(function()
+		if isfile and readfile and isfile(REJOIN_FILE) then return HttpService:JSONDecode(readfile(REJOIN_FILE)) end
+	end)
+	if ok and type(d) == "table" then
+		local now = os.time()
+		for _, t in ipairs(d) do
+			if type(t) == "number" and now - t < 600 then list[#list + 1] = t end
+		end
+	end
+	return list
+end
+Guard.rejoins = readRejoins()
+local RESUME_SRC = 'getgenv().CayTuyetResume = true; loadstring(game:HttpGet("https://raw.githubusercontent.com/tienadrr/script-project-remastered-/main/frostfarm_autofarm.lua"))()'
+local function onDisconnected(msg)
+	Guard.disconnects = Guard.disconnects + 1
+	logG("Bị ngắt kết nối: " .. tostring(msg))
+	if not State.AutoRejoin then return end
+	local list = readRejoins()
+	if #list >= 3 then
+		Guard.rejoins = list
+		logG("Đã tự vào lại 3 lần trong 10 phút, dừng để tránh vòng lặp (có thể đang bị cấm)")
+		return
+	end
+	list[#list + 1] = os.time()
+	Guard.rejoins = list
+	if writefile then pcall(writefile, REJOIN_FILE, HttpService:JSONEncode(list)) end
+	local q = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+	if q then
+		if not pcall(q, RESUME_SRC) then logG("queue_on_teleport lỗi: sẽ vào lại nhưng không tự nạp script") end
+	else
+		logG("Executor không có queue_on_teleport: vào lại xong phải chạy lại script bằng tay")
+	end
+	task.wait(2)
+	logG("Đang tự vào lại game")
+	pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+end
+bind(GS.ErrorMessageChanged, function()
+	local ok, msg = pcall(function() return GS:GetErrorMessage() end)
+	if ok and type(msg) == "string" and msg ~= "" then task.spawn(onDisconnected, msg) end
+end)
+if env.CayTuyetResume then
+	env.CayTuyetResume = nil
+	logG("Vừa vào lại sau khi bị ngắt kết nối, sẽ tự bật cày sau 12 giây")
+	task.delay(12, function()
+		if Alive and not State.Farm then
+			State.Farm = true
+			currentType = nil
+			Run.rev = Run.rev + 1
+			Run.pendingToast = "Tự bật cày sau khi vào lại server"
+		end
+	end)
+end
+
+-- ===== Nhịp đánh: tự dò (bắt đầu ở nhịp cố định, chỉ giãn ra khi server từ chối) + dao động ngẫu nhiên =====
+local Cal = {gap = nil, fired0 = 0, landed0 = 0, good = 0, note = "chưa dò"}
+Run.cal = Cal
+local baseAttack = attack
+attack = function()
+	local before = nextHit
+	baseAttack()
+	if nextHit == before then return end
+	local now = os.clock()
+	if State.AutoCal and State.FixedRate then
+		Cal.gap = Cal.gap or Config.HitGap
+		if Run.fired < Cal.fired0 then Cal.fired0, Cal.landed0 = Run.fired, Run.landed end
+		if Run.fired - Cal.fired0 >= 24 then
+			local rate = (Run.landed - Cal.landed0) / math.max(1, Run.fired - Cal.fired0)
+			if rate < 0.5 then
+				Cal.gap = math.min(0.6, math.max(Cal.gap, Config.HitGap) * 1.25)
+				Cal.good = 0
+				Cal.note = string.format("server từ chối bớt, giãn nhịp lên %.2fs", Cal.gap)
+			elseif rate >= 0.85 then
+				Cal.good = Cal.good + 1
+				if Cal.good >= 2 and Cal.gap > Config.HitGap then
+					Cal.gap = math.max(Config.HitGap, Cal.gap * 0.92)
+					Cal.good = 0
+					Cal.note = string.format("trúng đều, thử nhanh lại %.2fs", Cal.gap)
+				end
+			end
+			Cal.fired0, Cal.landed0 = Run.fired, Run.landed
+		end
+		Cal.gap = math.max(Cal.gap, Config.HitGap)
+		Run.attackGap = math.max(0.05, Cal.gap)
+	else
+		Cal.gap = nil
+	end
+	if Config.Jitter > 0 then
+		Run.attackGap = Run.attackGap * (1 + (math.random() * 2 - 1) * Config.Jitter)
+	end
+	nextHit = now + Run.attackGap
+end
+
+ end)
+ if not ok then warn("[Cày Tuyết] frostfarm_ext4.lua lỗi chạy: " .. tostring(e)) end
+end)()
+
+; (function()
+ local ok, e = pcall(function()
+-- Frost Farm EXT5: học và phát lại đòn RegisterAttack/RegisterHit của chính game, chống chết, nhịp đánh mặc định 0,50s, ghi nhật ký remote lạ.
+-- CHƯA CHẠY THỬ trong game. Chạy sau ext4, trước UI.
+-- Dữ liệu ProjectRemastered_Data.json chỉ có TÊN remote/module, KHÔNG có tham số gọi hay mã nguồn: nên đòn đánh được HỌC từ lần đánh tay, không tự bịa tham số.
+local Guard = Run.guard
+local function glog(msg)
+	local line = os.date("%H:%M:%S") .. "  " .. msg
+	if Guard then
+		Guard.last = msg
+		Guard.log[#Guard.log + 1] = line
+		if #Guard.log > 60 then table.remove(Guard.log, 1) end
+	end
+	if appendfile then pcall(appendfile, "CayTuyet_baove.log", line .. "\n") end
+end
+local function short(v, d)
+	local t = typeof(v)
+	if t == "string" then return '"' .. string.sub(v, 1, 40) .. '"' end
+	if t == "number" or t == "boolean" or t == "nil" then return tostring(v) end
+	if t == "Instance" then return "<" .. v.ClassName .. " " .. v.Name .. ">" end
+	if t == "table" then
+		if d >= 3 then return "{...}" end
+		local parts, n = {}, 0
+		for k, x in pairs(v) do
+			n = n + 1
+			if n > 8 then
+				parts[#parts + 1] = "..."
+				break
+			end
+			parts[#parts + 1] = tostring(k) .. "=" .. short(x, d + 1)
+		end
+		return "{" .. table.concat(parts, ", ") .. "}"
+	end
+	return "<" .. t .. ">"
+end
+local function packText(pk)
+	local parts = {}
+	for i = 1, pk.n do parts[i] = short(pk[i], 0) end
+	return table.concat(parts, ", ")
+end
+
+-- ===== Cấu hình: nhịp đánh mặc định 0,50s =====
+Config.GapSet = 0.50
+State.AntiDeath, State.UseLearned = true, false
+SAVE_CFG[#SAVE_CFG + 1] = "GapSet"
+SAVE_ST[#SAVE_ST + 1] = "AntiDeath"
+SAVE_ST[#SAVE_ST + 1] = "UseLearned"
+do
+	local okR, saved = pcall(function()
+		if isfile and readfile and isfile(SAVE_FILE) then return HttpService:JSONDecode(readfile(SAVE_FILE)) end
+	end)
+	if okR and type(saved) == "table" then
+		if type(saved.cfg) == "table" and type(saved.cfg.GapSet) == "number" then Config.GapSet = saved.cfg.GapSet end
+		if type(saved.st) == "table" then
+			if type(saved.st.AntiDeath) == "boolean" then State.AntiDeath = saved.st.AntiDeath end
+			if type(saved.st.UseLearned) == "boolean" then State.UseLearned = saved.st.UseLearned end
+		end
+	end
+end
+Config.GapSet = math.clamp(Config.GapSet, 0.05, 0.5)
+Config.HitGap = Config.GapSet
+
+-- ===== Học đòn đánh: bắt RegisterAttack + RegisterHit khi bạn tự đánh 1 con quái; theo dõi remote lạ =====
+local Learn = {learning = false, atk = nil, hit = nil, note = "Chưa học đòn đánh"}
+Run.learn = Learn
+local WATCH = {Checker_ = true, Debug = true, Debug1 = true, TestingEvent = true, AdminCommand = true, KickPlayer = true,
+	ShutdownVIPServer = true, TeleportAdmin = true, RaidsChecker_ = true}
+local watchCount = {}
+if hookmetamethod and getnamecallmethod then
+	local oldL
+	oldL = hookmetamethod(game, "__namecall", function(self, ...)
+		if Alive then
+			local method = getnamecallmethod()
+			if (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" then
+				local nm = self.Name
+				if Learn.learning and (nm == "RegisterAttack" or nm == "RegisterHit") and not (checkcaller and checkcaller()) then
+					local pk = table.pack(...)
+					if nm == "RegisterAttack" then
+						Learn.atk, Learn.hit = {remote = self, args = pk}, nil
+						Learn.note = "Mới bắt được RegisterAttack, hãy đánh trúng quái"
+					elseif Learn.atk and not Learn.hit then
+						Learn.hit = {remote = self, args = pk}
+						Learn.note = "Đã học RegisterAttack + RegisterHit, tắt học rồi bật dùng đòn đã học"
+						glog("Học đòn: RegisterAttack(" .. packText(Learn.atk.args) .. ") | RegisterHit(" .. packText(pk) .. ")")
+					end
+				elseif WATCH[nm] and not (checkcaller and checkcaller()) then
+					watchCount[nm] = (watchCount[nm] or 0) + 1
+					if watchCount[nm] <= 3 then glog("Game gọi " .. nm .. ":" .. method .. "(" .. packText(table.pack(...)) .. ")") end
+				end
+			end
+		end
+		return oldL(self, ...)
+	end)
+end
+-- Sự kiện server gửi xuống client có tên liên quan kick/tắt server: chỉ ghi nhật ký, không can thiệp
+for _, nm in ipairs({"KickPlayer", "ShutdownVIPServer", "StartShutdownCountdown"}) do
+	local r = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net") and RS.Modules.Net:FindFirstChild("RE") and RS.Modules.Net.RE:FindFirstChild(nm)
+	if r and r:IsA("RemoteEvent") then
+		bind(r.OnClientEvent, function(...) glog("Server gửi sự kiện " .. nm .. "(" .. packText(table.pack(...)) .. ")") end)
+	end
+end
+
+-- Thay các Instance thuộc quái cũ trong tham số đã học bằng bộ phận cùng tên của quái mục tiêu hiện tại
+local function subst(v, mob, depth)
+	if typeof(v) == "Instance" then
+		if v:IsDescendantOf(EnemiesFolder) then
+			if v:IsA("Model") then return mob end
+			return mob:FindFirstChild(v.Name, true) or rootOf(mob) or v
+		end
+		return v
+	elseif type(v) == "table" and depth < 4 then
+		local out = {}
+		for k, x in pairs(v) do out[k] = subst(x, mob, depth + 1) end
+		return out
+	end
+	return v
+end
+local function replay(rec, mob)
+	local args = {}
+	for i = 1, rec.args.n do args[i] = subst(rec.args[i], mob, 0) end
+	return pcall(function() rec.remote:FireServer(table.unpack(args, 1, rec.args.n)) end)
+end
+
+local origHL = setTargetHighlight
+setTargetHighlight = function(m)
+	Run.curTarget = m
+	return origHL(m)
+end
+
+local prevAttack = attack
+attack = function()
+	if not (State.UseLearned and Learn.atk and Learn.hit and Learn.atk.remote.Parent and Learn.hit.remote.Parent) then return prevAttack() end
+	local now = os.clock()
+	if now < nextHit then return end
+	local mob = Run.curTarget
+	if not mob or not alive(mob) then return end
+	if not (heldTool() or equipCombat()) then return end
+	replay(Learn.atk, mob)
+	replay(Learn.hit, mob)
+	Run.fired = Run.fired + 1
+	Run.attackGap = math.max(0.05, Config.HitGap * (1 + (math.random() * 2 - 1) * (Config.Jitter or 0)))
+	nextHit = now + Run.attackGap
+end
+
+-- ===== Chống chết: máu dưới 35% thì bay lên cao 300 studs, đứng yên chờ hồi đến 80% (tối đa 60 giây) rồi cày tiếp =====
+task.spawn(function()
+	local holding, resumeFarm = false, false
+	while Alive do
+		task.wait(0.15)
+		local h, me = hum(), hrp()
+		if h and me and h.MaxHealth > 0 then
+			local ratio = h.Health / h.MaxHealth
+			if not holding and State.AntiDeath and State.Farm and h.Health > 0 and ratio < 0.35 then
+				holding, resumeFarm = true, true
+				Run.holdUntil = os.clock() + 60
+				State.Farm = false
+				Run.rev = Run.rev + 1
+				me.CFrame = me.CFrame + Vector3.new(0, 300, 0)
+				me.AssemblyLinearVelocity = Vector3.zero
+				me.Anchored = true
+				setStatus("Máu thấp, chờ hồi máu trên cao")
+				Run.pendingToast = "Máu thấp: lên cao chờ hồi máu"
+			elseif holding and (h.Health <= 0 or ratio >= 0.8 or os.clock() > Run.holdUntil) then
+				holding = false
+				me.Anchored = false
+				if resumeFarm and h.Health > 0 and not State.Farm then
+					State.Farm = true
+					currentType = nil
+					Run.rev = Run.rev + 1
+				end
+				resumeFarm = false
+			end
+		end
+	end
+end)
+
+ end)
+ if not ok then warn("[Cày Tuyết] frostfarm_ext5.lua lỗi chạy: " .. tostring(e)) end
+end)()
+
+; (function()
+ local ok, e = pcall(function()
+-- Frost Farm EXT6: gom quái bám giữ mỗi khung hình, luân phiên vũ khí, tốc độ đánh theo đòn/giây, siêu giảm lag.
+-- CHƯA CHẠY THỬ trong game. Chạy sau ext5, trước UI.
+-- Ghi chú: "Nhịp đánh 0,5" trước đây là 0,5 GIÂY mỗi đòn (chậm). Bản này đổi sang đòn/giây: số càng lớn càng nhanh.
+Config.HitRate = 10
+State.SwapWeapon, State.UltraLite = true, false
+State.AutoCal = false   -- tự dò nhịp có thể tự giãn nhịp lên tới 0,6s nên tắt mặc định
+SAVE_CFG[#SAVE_CFG + 1] = "HitRate"
+SAVE_ST[#SAVE_ST + 1] = "SwapWeapon"
+SAVE_ST[#SAVE_ST + 1] = "UltraLite"
+do
+	local okR, saved = pcall(function()
+		if isfile and readfile and isfile(SAVE_FILE) then return HttpService:JSONDecode(readfile(SAVE_FILE)) end
+	end)
+	if okR and type(saved) == "table" then
+		if type(saved.cfg) == "table" and type(saved.cfg.HitRate) == "number" then Config.HitRate = saved.cfg.HitRate end
+		if type(saved.st) == "table" then
+			if type(saved.st.SwapWeapon) == "boolean" then State.SwapWeapon = saved.st.SwapWeapon end
+			if type(saved.st.UltraLite) == "boolean" then State.UltraLite = saved.st.UltraLite end
+		end
+	end
+end
+Config.HitRate = math.clamp(Config.HitRate, 1, 20)
+Config.HitGap = 1 / Config.HitRate
+Config.GapSet = Config.HitGap
+Config.BringRadius = 500
+Config.BringMax = 12
+
+-- ===== Gom quái: giữ quái tại điểm tụ MỖI KHUNG HÌNH (không để quái đi bộ ngược về chỗ cũ giữa hai lần kéo) =====
+-- Chỉ tác động quái mà client có network ownership. Không đổi kích thước quái. Dữ liệu game: quái có walkSpeed 17 và thuộc tính AI_Started nên AI của server sẽ cho quái đi lại.
+local ownerCheck = type(isnetworkowner) == "function" and isnetworkowner or nil
+local Pin, pinPoint = {}, nil
+local function unpin(m, e)
+	Pin[m] = nil
+	if m and m.Parent and e and e.ws then
+		local h = m:FindFirstChildOfClass("Humanoid")
+		if h then pcall(function() h.WalkSpeed = e.ws; h.AutoRotate = e.rot ~= false end) end
+	end
+end
+local function pinOne(m, r, off)
+	local e = Pin[m]
+	if not e then
+		e = {off = off}
+		Pin[m] = e
+		local h = m:FindFirstChildOfClass("Humanoid")
+		if h then
+			pcall(function()
+				e.ws, e.rot = h.WalkSpeed, h.AutoRotate
+				h.WalkSpeed = 0
+				h.AutoRotate = false
+			end)
+		end
+		pcall(function() r.CanCollide = false end)
+	end
+	e.off = off
+	e.t = os.clock()
+end
+bringMobs = function(target, name, anchor)
+	local st = Run.bring
+	st.cand, st.moved, st.notOwned, st.far, st.held = 0, 0, 0, 0, 0
+	local tr = rootOf(target)
+	if not tr then return end
+	pinPoint = anchor or tr.Position
+	local now = os.clock()
+	local function owned(r)
+		if not ownerCheck then return false end
+		local ok, o = pcall(ownerCheck, r)
+		return ok and o == true
+	end
+	local function consider(m, r, off)
+		if owned(r) then
+			pinOne(m, r, off)
+			if (r.Position - (pinPoint + off)).Magnitude <= 4 then st.held = st.held + 1 else st.moved = st.moved + 1 end
+		else
+			st.notOwned = st.notOwned + 1
+		end
+	end
+	consider(target, tr, Vector3.zero)
+	local list = {}
+	for model in pairs(mobs) do
+		if model ~= target and model.Name == name and alive(model) then
+			st.cand = st.cand + 1
+			local r = rootOf(model)
+			if not r then
+				st.notOwned = st.notOwned + 1
+			else
+				local d = (r.Position - pinPoint).Magnitude
+				if d > Config.BringRadius then
+					st.far = st.far + 1
+				elseif (bringBad[model] or 0) >= now then
+					st.notOwned = st.notOwned + 1
+				else
+					list[#list + 1] = {m = model, r = r, d = d}
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b) return a.d < b.d end)
+	for i = 1, math.min(#list, Config.BringMax) do
+		consider(list[i].m, list[i].r, slotOffset(list[i].m))
+	end
+	Run.brought = st.moved + st.held
+end
+bind(RunService.Heartbeat, function()
+	if not pinPoint then return end
+	local active = State.Farm and State.Bring
+	local now = os.clock()
+	for m, e in pairs(Pin) do
+		local r = m.Parent and alive(m) and rootOf(m)
+		if not r or not active or now - e.t > 1 then
+			unpin(m, e)
+		elseif ownerCheck then
+			local ok, o = pcall(ownerCheck, r)
+			if ok and o == true then
+				r.AssemblyLinearVelocity = Vector3.zero
+				r.CFrame = CFrame.new(pinPoint + e.off)
+			end
+		end
+	end
+end)
+
+-- ===== Luân phiên vũ khí (Melee và Sword): mỗi vũ khí có thời gian hồi riêng nên đổi qua lại để đánh dày hơn. Cơ chế CHƯA KIỂM CHỨNG =====
+local toolsAt, toolsList = -math.huge, {}
+local function getTools()
+	if os.clock() - toolsAt < 1 then return toolsList end
+	toolsAt = os.clock()
+	local list = {}
+	local function scan(container)
+		if not container then return end
+		for _, t in ipairs(container:GetChildren()) do
+			if t:IsA("Tool") then
+				local cat = t:GetAttribute("ToolCategory")
+				if cat == "Melee" or cat == "Sword" then list[#list + 1] = t end
+			end
+		end
+	end
+	scan(char())
+	scan(lp:FindFirstChildOfClass("Backpack"))
+	table.sort(list, function(a, b) return a.Name < b.Name end)
+	toolsList = list
+	Run.swapTools = #list
+	return list
+end
+local toolNext = setmetatable({}, {__mode = "k"})
+local prevAttack6 = attack
+attack = function()
+	if not State.SwapWeapon or (State.UseLearned and Run.learn and Run.learn.atk and Run.learn.hit) then return prevAttack6() end
+	local now = os.clock()
+	if now < nextHit then return end
+	local tools = getTools()
+	if #tools < 2 then return prevAttack6() end
+	for _, t in ipairs(tools) do
+		if (toolNext[t] or 0) <= now and t.Parent then
+			local h = hum()
+			if not h then return end
+			if heldTool() ~= t then h:EquipTool(t) end
+			if heldTool() == t then
+				nextHit = 0
+				prevAttack6()
+				if nextHit == 0 then
+					nextHit = now + 0.1
+				else
+					toolNext[t] = nextHit
+					nextHit = now + 0.04
+				end
+				return
+			end
+		end
+	end
+end
+
+-- ===== Siêu giảm lag: hạ đồ họa tối đa, tắt bóng/phản chiếu/decal trên toàn bản đồ (vật liệu khôi phục cần vào lại server) =====
+local ultraToken = 0
+local function ultra(on)
+	State.UltraLite = on
+	State.LowGfx = on
+	ultraToken = ultraToken + 1
+	local my = ultraToken
+	setLowGfx(on)
+	if not on then return end
+	State.HideFx = true
+	sweepSpam()
+	pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+	pcall(function()
+		local t = workspace.Terrain
+		t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance, t.WaterTransparency = 0, 0, 0, 1
+	end)
+	pcall(function()
+		Lighting.FogEnd = 9e9
+		Lighting.GlobalShadows = false
+	end)
+	task.spawn(function()
+		local n = 0
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if my ~= ultraToken or not Alive then return end
+			n = n + 1
+			if n % 1500 == 0 then task.wait() end
+			pcall(function()
+				if d:IsA("Terrain") then return end
+				if d:IsA("BasePart") then
+					d.CastShadow = false
+					d.Reflectance = 0
+					d.Material = Enum.Material.SmoothPlastic
+				elseif d:IsA("Decal") then
+					d.Transparency = 1
+				end
+			end)
+		end
+	end)
+end
+Run.ultra = ultra
+if State.UltraLite then task.delay(4, function() if Alive then ultra(true) end end) end
+
+ end)
+ if not ok then warn("[Cày Tuyết] frostfarm_ext6.lua lỗi chạy: " .. tostring(e)) end
+end)()
+
+; (function()
+ local ok, e = pcall(function()
+-- Frost Farm EXT7: nhịp đánh theo thanh "đòn/giây" cho cả đòn thường, gom quái về đúng điểm spawn, tự bật Haki vũ khí bằng lệnh học từ lần bạn bật tay.
+-- CHƯA CHẠY THỬ trong game và CHƯA biên dịch (sandbox không có Luau). Chạy sau ext6, trước UI.
+-- Dữ liệu CHƯA CÓ: tên remote và tham số của Haki. Script học chúng từ lần bạn bật tay, không đoán.
+State.BringAtSpawn, State.AutoHaki = true, true
+SAVE_ST[#SAVE_ST + 1] = "BringAtSpawn"
+SAVE_ST[#SAVE_ST + 1] = "AutoHaki"
+do
+	local okR, saved = pcall(function()
+		if isfile and readfile and isfile(SAVE_FILE) then return HttpService:JSONDecode(readfile(SAVE_FILE)) end
+	end)
+	if okR and type(saved) == "table" and type(saved.st) == "table" then
+		if type(saved.st.BringAtSpawn) == "boolean" then State.BringAtSpawn = saved.st.BringAtSpawn end
+		if type(saved.st.AutoHaki) == "boolean" then State.AutoHaki = saved.st.AutoHaki end
+	end
+end
+
+-- ===== 1. Nhịp đánh =====
+-- Lỗi cũ: thanh "đòn/giây" (Config.HitGap) chỉ được đọc ở nhánh "dùng đòn đã học". Đòn thường vẫn đi theo Config.AttackInterval
+-- (file lưu cũ có thể giữ 0,5s) và bị chặn dưới bởi DefaultM1Gap 0,3s. Nay đồng bộ AttackInterval theo thanh trượt.
+-- Cooldown mà game báo về cho tool Combat (M1.gaps) vẫn là mức sàn: script không bắn nhanh hơn cooldown của game.
+Config.DefaultM1Gap = 0
+local function syncAttackGap()
+	local gap = tonumber(Config.HitGap) or 0.1
+	Config.AttackInterval = math.clamp(gap, 0.05, 1)
+end
+syncAttackGap()
+task.spawn(function()
+	while Alive do
+		syncAttackGap()
+		task.wait(0.25)
+	end
+end)
+
+-- ===== 2. Gom quái về đúng điểm spawn =====
+-- Quái có thuộc tính SpawnPartName (core dùng nó để đọc level). GIẢ ĐỊNH CHƯA KIỂM CHỨNG: tồn tại một Part/Model tên đó trong Workspace.
+-- Không tìm thấy thì dùng điểm spawn đã nhớ gần nhất (Known[tên].spots), không có nữa thì giữ cách cũ (giữa cụm).
+-- Gom vẫn chỉ tác động quái mà client có network ownership (isnetworkowner).
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+local function groundYAt(x, y, z)
+	local ex = {EnemiesFolder}
+	local c = char()
+	if c then ex[2] = c end
+	rayParams.FilterDescendantsInstances = ex
+	local res = workspace:Raycast(Vector3.new(x, y + 40, z), Vector3.new(0, -160, 0), rayParams)
+	return res and res.Position.Y or nil
+end
+local spawnCache, anchorCache = {}, {}
+local function spawnPartPos(mob)
+	local key = mob:GetAttribute("SpawnPartName")
+	if type(key) ~= "string" or key == "" then return nil end
+	local now = os.clock()
+	local c = spawnCache[key]
+	if c and now - c.t < 60 then return c.pos or nil end
+	local pos = false
+	local ok, inst = pcall(function() return workspace:FindFirstChild(key, true) end)
+	if ok and inst and not inst:IsDescendantOf(EnemiesFolder) then
+		if inst:IsA("BasePart") then
+			pos = inst.Position
+		elseif inst:IsA("Model") then
+			local okp, cf = pcall(function() return inst:GetPivot() end)
+			if okp and cf then pos = cf.Position end
+		end
+	end
+	spawnCache[key] = {pos = pos, t = now}
+	return pos or nil
+end
+local function spawnAnchor(target, name)
+	local tr = rootOf(target)
+	if not tr then return nil end
+	local key = target:GetAttribute("SpawnPartName")
+	local ck = tostring(key or name)
+	local now = os.clock()
+	local cached = anchorCache[ck]
+	if cached and now - cached.t < 3 and (cached.pos - tr.Position).Magnitude <= Config.BringRadius then return cached.pos, cached.src end
+	local base, src = spawnPartPos(target), "spawn part"
+	if not base then
+		src = "điểm spawn đã nhớ"
+		local k = Known[name]
+		if k then
+			local bd = 150
+			for _, sp in ipairs(k.spots) do
+				local d = (sp.pos - tr.Position).Magnitude
+				if d < bd then base, bd = sp.pos, d end
+			end
+		end
+	end
+	if not base or not validPos(base) or (base - tr.Position).Magnitude > Config.BringRadius then return nil end
+	local here = groundYAt(tr.Position.X, tr.Position.Y, tr.Position.Z)
+	local there = groundYAt(base.X, tr.Position.Y, base.Z)
+	local lift = here and math.clamp(tr.Position.Y - here, 1, 8) or 3
+	local pos = Vector3.new(base.X, there and (there + lift) or tr.Position.Y, base.Z)
+	anchorCache[ck] = {pos = pos, src = src, t = now}
+	return pos, src
+end
+local prevBring7 = bringMobs
+bringMobs = function(target, name, anchor)
+	local a, src = anchor, "giữa cụm"
+	if State.BringAtSpawn then
+		local ok, s, why = pcall(spawnAnchor, target, name)
+		if ok and s then a, src = s, why end
+	end
+	prevBring7(target, name, a)
+	local b = Run.bring
+	Run.spawnText = string.format("Điểm tụ: %s | quái %d, đã tụ %d, không có quyền %d, quá xa %d", src, b.cand + 1, b.held + b.moved, b.notOwned, b.far)
+end
+
+-- ===== 3. Tự bật Haki vũ khí =====
+-- Tên remote và tham số Haki KHÔNG có trong dữ liệu đã có, nên học từ lần bạn bật tay: tắt Haki, bật "Học Haki", đợi 2 giây, bấm Haki 1 lần.
+-- 2 giây đầu ghi lại các remote game tự gọi định kỳ để loại ra. Dấu hiệu "đang bật" lấy từ thay đổi thuộc tính (boolean hoặc tên giống Haki)
+-- của người chơi / nhân vật, hoặc vật thể mới trong nhân vật có tên giống Haki. Không có dấu hiệu thì chỉ bật 1 lần cho mỗi nhân vật, vì bật lại sẽ làm TẮT Haki.
+local Haki = {learning = false, token = 0, rec = nil, ind = nil, tries = 0, nextTry = 0, hooked = false, bg = {}, cands = {},
+	note = "Chưa học Haki: tắt Haki, bật 'Học Haki', đợi 2 giây rồi bấm Haki 1 lần"}
+Run.haki = Haki
+local HAKI_WORDS = {"haki", "armament", "buso", "aura", "coat"}
+local function nameLooksHaki(n)
+	n = string.lower(tostring(n))
+	for _, w in ipairs(HAKI_WORDS) do
+		if string.find(n, w, 1, true) then return true end
+	end
+	return false
+end
+local function snapshot()
+	local s = {}
+	local function addAttrs(prefix, inst)
+		if not inst then return end
+		for k, v in pairs(inst:GetAttributes()) do
+			local t = type(v)
+			if t == "boolean" or t == "number" or t == "string" then s[prefix .. ":A:" .. k] = v end
+		end
+	end
+	addAttrs("P", lp)
+	local c = char()
+	addAttrs("C", c)
+	if c then
+		for _, ch in ipairs(c:GetChildren()) do s["C:child:" .. ch.Name] = true end
+	end
+	return s
+end
+local function finalizeLearn(my)
+	if Haki.token ~= my or not Haki.learning then return end
+	Haki.learning = false
+	local pick
+	for _, c in ipairs(Haki.cands) do
+		if nameLooksHaki(c.remote.Name) then
+			pick = c
+			break
+		end
+	end
+	pick = pick or Haki.cands[1]
+	if not pick then
+		Haki.note = "Không bắt được lệnh nào, thử lại"
+		return
+	end
+	local names = {}
+	for i, c in ipairs(Haki.cands) do names[i] = c.remote.Name end
+	print("[Cày Tuyết] Haki: ứng viên remote = " .. table.concat(names, ", ") .. " | chọn " .. pick.remote.Name)
+	local after, best, bestScore = snapshot(), nil, 0
+	for key, v in pairs(after) do
+		if Haki.before[key] ~= v then
+			local scope, kind, name = string.match(key, "^(%a):(%a+):(.+)$")
+			if scope then
+				local score = 0
+				if kind == "A" and nameLooksHaki(name) then score = 3
+				elseif kind == "child" and nameLooksHaki(name) then score = 2
+				elseif kind == "A" and type(v) == "boolean" then score = 1 end
+				if score > bestScore then
+					bestScore = score
+					best = {scope = scope, kind = (kind == "A") and "attr" or "child", key = name, on = v}
+				end
+			end
+		end
+	end
+	Haki.rec, Haki.ind, Haki.tries = pick, best, 0
+	if best then
+		Haki.note = "Đã học Haki, dấu hiệu bật: " .. best.key
+	else
+		Haki.note = "Đã học lệnh Haki nhưng chưa thấy dấu hiệu bật/tắt: chỉ bật 1 lần cho mỗi nhân vật"
+	end
+end
+local function hakiSeen(remote, method, pk, t)
+	if not Haki.learning then return end
+	local nm = remote.Name
+	if t - Haki.t0 < 2 then
+		Haki.bg[nm] = true
+		return
+	end
+	if Haki.bg[nm] then return end
+	if not Haki.win then
+		Haki.win = t
+		local my = Haki.token
+		task.delay(1.6, function() finalizeLearn(my) end)
+	end
+	if t - Haki.win <= 1.5 and #Haki.cands < 12 then
+		Haki.cands[#Haki.cands + 1] = {remote = remote, method = method, args = pk, char = char()}
+	end
+end
+local function installHakiHook()
+	if Haki.hooked then return true end
+	if not (hookmetamethod and getnamecallmethod) then return false end
+	Haki.hooked = true
+	local old
+	old = hookmetamethod(game, "__namecall", function(self, ...)
+		if Alive and Haki.learning then
+			local method = getnamecallmethod()
+			if (method == "FireServer" or method == "InvokeServer") and not (checkcaller and checkcaller()) and typeof(self) == "Instance" then
+				local pk, t = table.pack(...), os.clock()
+				task.defer(function() pcall(hakiSeen, self, method, pk, t) end)
+			end
+		end
+		return old(self, ...)
+	end)
+	return true
+end
+function Haki.start()
+	if not installHakiHook() then
+		Haki.note = "Executor thiếu hookmetamethod: không học được lệnh Haki"
+		return
+	end
+	Haki.token = Haki.token + 1
+	local my = Haki.token
+	Haki.learning, Haki.t0, Haki.win, Haki.bg, Haki.cands = true, os.clock(), nil, {}, {}
+	Haki.before = snapshot()
+	Haki.note = "Đang học: đợi 2 giây rồi bấm Haki 1 lần trong game (lúc Haki đang tắt)"
+	task.delay(45, function()
+		if Haki.learning and Haki.token == my then
+			Haki.learning = false
+			Haki.note = "Hết giờ học, chưa bắt được lệnh Haki"
+		end
+	end)
+end
+function Haki.cancel()
+	Haki.token = Haki.token + 1
+	Haki.learning = false
+	Haki.note = Haki.rec and Haki.note or "Đã dừng học"
+end
+function Haki.text()
+	local lines = {Haki.note}
+	if Haki.rec then
+		local sign = Haki.ind and ("dấu hiệu bật: " .. Haki.ind.key) or "chưa có dấu hiệu nhận biết"
+		lines[#lines + 1] = "Lệnh: " .. Haki.rec.remote.Name .. " | " .. sign
+	end
+	return table.concat(lines, "\n")
+end
+local function hakiActive()
+	local ind = Haki.ind
+	if not ind then return nil end
+	local c = char()
+	if ind.kind == "attr" then
+		local inst = (ind.scope == "P") and lp or c
+		if not inst then return nil end
+		return inst:GetAttribute(ind.key) == ind.on
+	end
+	return c ~= nil and c:FindFirstChild(ind.key) ~= nil
+end
+local function fireHaki()
+	local rec = Haki.rec
+	if not (rec and rec.remote and rec.remote.Parent) then return false end
+	local c = char()
+	local args, n = {}, rec.args.n
+	for i = 1, n do
+		local v = rec.args[i]
+		if typeof(v) == "Instance" and v == rec.char and c then v = c end
+		args[i] = v
+	end
+	local remote, method = rec.remote, rec.method
+	task.spawn(function()
+		pcall(function()
+			if method == "InvokeServer" then
+				remote:InvokeServer(table.unpack(args, 1, n))
+			else
+				remote:FireServer(table.unpack(args, 1, n))
+			end
+		end)
+	end)
+	return true
+end
+task.spawn(function()
+	while Alive do
+		task.wait(1)
+		pcall(function()
+			if not (State.AutoHaki and State.Farm and Haki.rec and not Haki.learning) then return end
+			local h = hum()
+			if not h or h.Health <= 0 then return end
+			local now = os.clock()
+			if now < Haki.nextTry then return end
+			local active = hakiActive()
+			if active == true then
+				Haki.tries = 0
+				return
+			end
+			if active == nil then
+				if Haki.onceFor == char() then return end
+				Haki.onceFor = char()
+			else
+				if Haki.tries >= 4 then
+					Haki.tries, Haki.nextTry = 0, now + 30
+					return
+				end
+				Haki.tries = Haki.tries + 1
+			end
+			Haki.nextTry = now + 3
+			fireHaki()
+		end)
+	end
+end)
+
+ end)
+ if not ok then warn("[Cày Tuyết] frostfarm_ext7.lua lỗi chạy: " .. tostring(e)) end
+end)()
 
 local function __FrostFarmBuildUI()
+
 -- ===== Thành phần UI (phong cách Mid-Slate Winter) =====
 local T = {
 	snowTop = Color3.fromRGB(227, 236, 245), snowBot = Color3.fromRGB(186, 203, 221), scarf = Color3.fromRGB(207, 95, 107),
@@ -1761,6 +4268,7 @@ end)
 
 -- Tab: icon vẽ bằng frame (font Gotham không có ❄ ⚡ ⌖ ⚙)
 local tabs, tabOrder = {}, 0
+local rebuildTeleport
 local function drawIcon(kind, parent)
 	local root = mk("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 11, 0.5, 0), Size = UDim2.fromOffset(18, 18), BackgroundTransparency = 1, ZIndex = 37}, parent)
 	local parts, strokes = {}, {}
@@ -1769,8 +4277,24 @@ local function drawIcon(kind, parent)
 		parts[#parts + 1] = f
 		return f
 	end
-	if kind == "Farm" then
+	if kind == "Farm" then          -- bông tuyết: 3 thanh xoay 0, 60, 120 độ
 		for _, r in ipairs({0, 60, 120}) do bar(17, 2, r, 9, 9) end
+	elseif kind == "Skill" then     -- thoi
+		bar(10, 10, 45, 9, 9, 2)
+	elseif kind == "Tele" then      -- vòng + chấm tâm
+		local ring = round(mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(9, 9), Size = UDim2.fromOffset(15, 15), BackgroundTransparency = 1, ZIndex = 37}, root), 8)
+		strokes[#strokes + 1] = mk("UIStroke", {Color = C.sub, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, ring)
+		bar(4, 4, 0, 9, 9)
+	elseif kind == "Shop" then
+		bar(12, 2, 0, 9, 4)
+		bar(12, 2, 0, 9, 9)
+		bar(12, 2, 0, 9, 14)
+	elseif kind == "Fruit/ESP" then
+		local ring = round(mk("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(8, 10), Size = UDim2.fromOffset(10, 13), Rotation = -32, BackgroundColor3 = C.sub, BorderSizePixel = 0, ZIndex = 37}, root), 7)
+		parts[#parts + 1] = ring
+		bar(7, 2, -35, 12, 5)
+	else
+		for _, x in ipairs({3, 9, 15}) do bar(4, 4, 0, x, 9) end
 	end
 	return function(col)
 		for _, f in ipairs(parts) do tw(f, 0.15, {BackgroundColor3 = col}) end
@@ -1791,6 +4315,8 @@ local function selectTab(name)
 			tw(t.page.frame, 0.24, {Position = UDim2.fromOffset(0, 0)}, Enum.EasingStyle.Quint)
 		end
 	end
+	if name == "Tele" and rebuildTeleport then rebuildTeleport() end
+	if name == "Fruit/ESP" and refreshFruitESP then refreshFruitESP() end
 end
 local function newPage(name)
 	local sf = mk("ScrollingFrame", {BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.WhenScrollable, Active = true, ClipsDescendants = true, ScrollBarThickness = 3, ScrollBarImageColor3 = Color3.fromRGB(154, 194, 226), ScrollBarImageTransparency = 0.58, Visible = false, ZIndex = 32}, content)
@@ -2144,9 +4670,165 @@ toggle(pFarm, "Auto Quest", function() return State.Quest end, function(v) State
 slider(pFarm, "Bán kính Quanh đây", 50, 800, 10, function() return Config.AroundRadius end, function(v) Config.AroundRadius = v end)
 slider(pFarm, "Đánh quái cao hơn level", 0, 60, 1, function() return Config.LevelMargin end, function(v) Config.LevelMargin = v end)
 
-section(pFarm, "CẤU HÌNH")
-button(pFarm, "Lưu cấu hình Auto Farm", function()
-	toast(saveSettings() and "Đã lưu FrostFarm.json" or "Executor không hỗ trợ writefile")
+section(pFarm, "CHẨN ĐOÁN KHI KẸT")
+local diagInfo = infoBox(pFarm, 110)
+button(pFarm, "Chẩn đoán và copy", function()
+	Run.diag = diagText()
+	if setclipboard then pcall(setclipboard, Run.diag) end
+end)
+
+-- ===== Tab Shop: maintenance only =====
+local pShop = newPage("Shop")
+local shopMaintenance = infoBox(pShop, 76)
+shopMaintenance.Text = "ĐANG BẢO TRÌ\nTab Cửa Hàng hiện chưa mở. Các chức năng khác vẫn hoạt động."
+
+-- ===== Tab Fruit / ESP =====
+local pFruit = newPage("Fruit/ESP")
+local fruitInfo = infoBox(pFruit, 68)
+section(pFruit, "ĐÁNH DẤU MỤC TIÊU")
+toggle(pFruit, "ESP quái", function() return State.ESP end, function(v) State.ESP = v end, "Tên, level, HP và khoảng cách")
+toggle(pFruit, "ESP trái cây", function() return State.FruitESP end, function(v)
+	State.FruitESP = v
+	if refreshFruitESP then refreshFruitESP() end
+end, "Tìm đối tượng có tên/thuộc tính Fruit trong Workspace")
+slider(pFruit, "Tầm ESP", 100, 3000, 50, function() return Config.EspRange end, function(v) Config.EspRange = v end, "%d studs")
+section(pFruit, "FRUIT TRACKER")
+button(pFruit, "Quét trái cây ngay", function()
+	if refreshFruitESP then refreshFruitESP() end
+	fruitInfo.Text = string.format("Đã phát hiện %d đối tượng trái cây trong tầm ESP. Bộ dò dùng tên, thuộc tính và thư mục Fruit đang được tải.", Run.fruitCount or 0)
+end)
+fruitInfo.Text = "Bật ESP trái cây để đánh dấu các đối tượng fruit đang được stream vào Workspace."
+
+-- ===== Tab Tele (đảo, NPC, người chơi) =====
+local pTp = newPage("Tele")
+button(pTp, "Làm mới danh sách", function() rebuildTeleport() end)
+button(pTp, "Kiểu: tức thì (bấm để đổi sang lướt 1 giây)", function(b)
+	Config.TeleportMode = (Config.TeleportMode == "instant") and "glide" or "instant"
+	b.Text = Config.TeleportMode == "instant" and "Kiểu: tức thì (bấm để đổi sang lướt 1 giây)" or "Kiểu: lướt 1 giây (bấm để đổi sang tức thì)"
+end)
+button(pTp, "Dừng xem camera người chơi", function() spectate(nil) end)
+local tpList = makeList(pTp)
+local function buildZones()
+	local zones = {}
+	for name, k in pairs(Known) do
+		for _, s in ipairs(k.spots) do
+			local z
+			for _, zz in ipairs(zones) do
+				if (zz.center - s.pos).Magnitude < Config.ZoneRadius then z = zz break end
+			end
+			if not z then
+				z = {sum = Vector3.zero, n = 0, center = s.pos, names = {}}
+				zones[#zones + 1] = z
+			end
+			z.sum, z.n = z.sum + s.pos, z.n + 1
+			z.center = z.sum / z.n
+			z.names[name] = {lv = k.level, boss = k.boss}
+		end
+	end
+	for _, z in ipairs(zones) do
+		local mn, mx, list = math.huge, 0, {}
+		for name, e in pairs(z.names) do
+			list[#list + 1] = name
+			if not e.boss and e.lv then mn, mx = math.min(mn, e.lv), math.max(mx, e.lv) end
+		end
+		table.sort(list)
+		z.min = (mn == math.huge) and 0 or mn
+		local shown = {}
+		for i = 1, math.min(#list, 3) do shown[i] = list[i] end
+		local more = #list > 3 and (" +" .. (#list - 3)) or ""
+		if mn == math.huge then
+			z.label = "Boss: " .. table.concat(shown, ", ") .. more
+		else
+			z.label = string.format("Lv %d-%d  %s%s", mn, mx, table.concat(shown, ", "), more)
+			if mn <= myLevel() + Config.LevelMargin then z.label = "(đủ cấp) " .. z.label end
+		end
+	end
+	table.sort(zones, function(a, b) return a.min < b.min end)
+	return zones
+end
+function rebuildTeleport()
+	tpList.clear()
+	local function go(getDest)
+		task.spawn(function()
+			local d = getDest()
+			if not d then toast("Không xác định được điểm đến") return end
+			toast(reach(d) and "Đã dịch chuyển" or "Thất bại hoặc server kéo lại")
+		end)
+	end
+	tpList.head("Vùng quái (điểm spawn đã thấy, xếp theo level)")
+	for _, z in ipairs(buildZones()) do
+		tpList.item(z.label, function() go(function() return groundPos(z.center, 40, 150) end) end)
+	end
+	if NPCFolder then
+		tpList.head("NPC")
+		for _, n in ipairs(NPCFolder:GetChildren()) do
+			if rootOf(n) then
+				tpList.item(n.Name, function()
+					go(function()
+						local rr = rootOf(n)
+						return rr and (rr.Position + rr.CFrame.LookVector * 6 + Vector3.new(0, 3, 0))
+					end)
+				end)
+			end
+		end
+	end
+	local others = {}
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= lp then others[#others + 1] = pl end
+	end
+	table.sort(others, function(a, b) return a.DisplayName:lower() < b.DisplayName:lower() end)
+	tpList.head(#others > 0 and "Người chơi: bấm để tới (giữ nút Xem để xem camera ở dưới)" or "Không có người chơi khác trong server")
+	for _, pl in ipairs(others) do
+		local lv = pl:FindFirstChild("Level")
+		tpList.item(string.format("Tới %s (@%s)  Lv %s", pl.DisplayName, pl.Name, tostring(lv and lv.Value or "?")), function() task.spawn(tpToPlayer, pl) end)
+	end
+	for _, pl in ipairs(others) do
+		tpList.item("Xem camera: " .. pl.DisplayName, function() spectate(pl) end)
+	end
+	if MapFolder then
+		tpList.head("Workspace.Map (thử, điểm đáp tính bằng raycast)")
+		for _, c in ipairs(MapFolder:GetChildren()) do
+			if c:IsA("Model") or c:IsA("BasePart") then
+				tpList.item(c.Name, function() go(function() return groundPos(c:GetPivot().Position, 300, 1500) end) end)
+			end
+		end
+	end
+end
+
+-- ===== Tab Cài đặt =====
+local pMisc = newPage("Cài đặt")
+section(pMisc, "HIỆU NĂNG")
+local perfT = {}
+perfT[1] = toggle(pMisc, "Tắt render 3D", function() return State.NoRender end, function(v)
+	State.NoRender = v
+	applyRender(v)
+end, "Ẩn thế giới 3D, menu vẫn hiện")
+perfT[2] = toggle(pMisc, "Giảm đồ họa", function() return State.LowGfx end, function(v)
+	State.LowGfx = v
+	setLowGfx(v)
+end, "Giảm hạt, bóng và hậu kỳ")
+perfT[3] = toggle(pMisc, "Ẩn hiệu ứng đòn / số sát thương", function() return State.HideFx end, function(v)
+	State.HideFx = v
+	if v then sweepSpam() end
+end)
+slider(pMisc, "Giới hạn FPS (0 = mặc định)", 0, 120, 5, function() return Config.FpsCap end, function(v)
+	Config.FpsCap = v
+	applyFpsCap(v)
+end)
+section(pMisc, "GIAO DIỆN")
+slider(pMisc, "Cỡ menu", 0.6, 1.2, 0.05, function() return Config.UIScale end, function(v)
+	Config.UIScale = v
+	applyUIScale()
+end, "x%.2f")
+section(pMisc, "TIỆN ÍCH")
+button(pMisc, "Lưu cài đặt", function() toast(saveSettings() and "Đã lưu FrostFarm.json" or "Executor không có writefile") end)
+button(pMisc, "Nạp cài đặt", function() toast(loadSettings() and "Đã nạp; khởi chạy lại để áp dụng" or "Chưa có file") end)
+button(pMisc, "Vào lại server", function()
+	local ok, err = pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+	if ok then toast("Đang yêu cầu vào lại server...") else toast("Không thể chuyển server: " .. tostring(err)) end
+end)
+button(pMisc, "Gỡ script", function()
+	if env.FrostFarmUnload then env.FrostFarmUnload() end
 end)
 
 -- ===== Cập nhật nhãn (0.3 giây, chỉ phần đang hiển thị) =====
@@ -2172,7 +4854,8 @@ task.spawn(function()
 				farmInfo.Text = string.format("%s\nQuest: %s\nCấp %d  |  Giết %d  |  DPS %d  |  FPS %d\nĐứng %.1f/%.1f studs  |  Trúng %d%%  |  Nhịp %.2fs\n%s", Run.status, Q.last, myLevel(), Run.kills,
 					math.floor(currentDps()), math.floor(fpsAvg), Run.reach, Config.FarmDist, hitRate(), Run.attackGap or Config.AttackInterval, gomText)
 				if Run.fired > 200 then Run.fired, Run.landed = Run.fired / 2, Run.landed / 2 end   -- tỉ lệ trúng chỉ tính theo đoạn gần đây
-
+			diagInfo.Text = Run.diag
+			fruitInfo.Text = string.format("Fruit trong tầm: %d  |  ESP quái: %s  |  ESP fruit: %s", Run.fruitCount or 0, State.ESP and "BẬT" or "TẮT", State.FruitESP and "BẬT" or "TẮT")
 		end
 	end
 end)
@@ -2182,20 +4865,664 @@ env.FrostFarmUnload = function()
 	Alive = false
 	State.Farm = false
 	State.QuietCombat = false
+	State.FruitESP = false
 	pcall(scanCombatSounds)
+	if refreshFruitESP then pcall(refreshFruitESP) end
 	pcall(restoreCharacterCollisions)
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	for _, c in ipairs(charConns) do pcall(function() c:Disconnect() end) end
 	table.clear(charConns)
+	for m in pairs(esp) do espClear(m) end
 	pcall(function() targetHl:Destroy() end)
+	applyRender(false)
+	pcall(setLowGfx, false)
+	pcall(spectate, nil)
 	pcall(function() gui:Destroy() end)
 	env.FrostFarmUnload = nil
 end
 
+if State.NoRender then applyRender(true) end
+if State.LowGfx then setLowGfx(true) end
+if State.HideFx then sweepSpam() end
+if Config.FpsCap > 0 then applyFpsCap(Config.FpsCap) end
 selectTab("Farm")
 showWin(true)
-toast("Auto Farm đã sẵn sàng!")
+toast("Frost Farm đã sẵn sàng, Giáng sinh vui vẻ!")
+
+
+; (function()
+ local ok, e = pcall(function()
+-- Frost Farm UI EXT v6 (Aurora): thẻ tổng quan có thanh tiến độ nhiệm vụ, tiêu đề mục có dải màu, gọn gàng, Việt hoá.
+-- Chạy trong phạm vi hàm UI. CHƯA CHẠY THỬ trong game. Mỗi tab dựng trong pcall riêng: lỗi tab nào in cảnh báo tab đó.
+local function safe(label, fn)
+	local ok, err = pcall(fn)
+	if not ok then warn("[Cày Tuyết] lỗi dựng " .. label .. ": " .. tostring(err)) end
+end
+local function wipe(p)
+	for _, c in ipairs(p.frame:GetChildren()) do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+	p.order = 0
+end
+local function fmtNum(n)
+	local s = tostring(math.floor(n))
+	local out = string.gsub(string.reverse(s), "(%d%d%d)", "%1,")
+	out = string.reverse(out)
+	if string.sub(out, 1, 1) == "," then out = string.sub(out, 2) end
+	return out
+end
+-- Tiêu đề mục: dải màu nhấn + chữ đậm
+local function sec(p, text)
+	local row = mk("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
+	round(mk("Frame", {BackgroundColor3 = C.accent, Size = UDim2.fromOffset(4, 14), Position = UDim2.fromOffset(2, 8), BorderSizePixel = 0, ZIndex = 34}, row), 2)
+	mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 2), Size = UDim2.new(1, -14, 1, -2), Font = FONT_BOLD, TextSize = 12,
+		TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left, Text = text, ZIndex = 34}, row)
+	return row
+end
+-- Thẻ tổng quan: chấm trạng thái, dòng trạng thái, thanh tiến độ nhiệm vụ, dòng số liệu nhỏ
+local function hero(p)
+	local card = round(mk("Frame", {BackgroundColor3 = C.card2, Size = UDim2.new(1, 0, 0, 96), LayoutOrder = p:next(), BorderSizePixel = 0, ZIndex = 33}, p.frame), 14)
+	stroke(card, 0.6, 1, C.accent)
+	mk("UIGradient", {Color = ColorSequence.new(C.hover, C.card), Rotation = 90}, card)
+	local dot = round(mk("Frame", {BackgroundColor3 = C.off, Size = UDim2.fromOffset(10, 10), Position = UDim2.fromOffset(14, 15), BorderSizePixel = 0, ZIndex = 34}, card), 5)
+	local title = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(32, 8), Size = UDim2.new(1, -44, 0, 24), Font = FONT_BOLD, TextSize = 15,
+		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.text, TextTruncate = Enum.TextTruncate.AtEnd, Text = "Đang tắt", ZIndex = 34}, card)
+	local sub = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 34), Size = UDim2.new(1, -28, 0, 18), Font = FONT_MED, TextSize = 12,
+		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.sub, TextTruncate = Enum.TextTruncate.AtEnd, Text = "Nhiệm vụ: -", ZIndex = 34}, card)
+	local barBg = round(mk("Frame", {BackgroundColor3 = C.dark, Position = UDim2.new(0, 14, 0, 58), Size = UDim2.new(1, -28, 0, 8), BorderSizePixel = 0, ZIndex = 34}, card), 4)
+	local fill = round(mk("Frame", {BackgroundColor3 = C.accent, Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, ZIndex = 35}, barBg), 4)
+	local info = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.new(0, 14, 0, 72), Size = UDim2.new(1, -28, 0, 16), Font = FONT_MED, TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.sub, TextTruncate = Enum.TextTruncate.AtEnd, Text = "", ZIndex = 34}, card)
+	return {dot = dot, title = title, sub = sub, fill = fill, info = info}
+end
+local function statRow(p, caps)
+	local n = #caps
+	local row = mk("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 58), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
+	mk("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, row)
+	local vals = {}
+	local tints = {C.accent, C.good, Color3.fromRGB(255, 214, 140)}
+	for i, cap in ipairs(caps) do
+		local cell = round(mk("Frame", {BackgroundColor3 = C.card, Size = UDim2.new(1 / n, -(6 * (n - 1) / n), 1, 0), BorderSizePixel = 0, LayoutOrder = i, ZIndex = 33}, row), 12)
+		stroke(cell, 0.8, 1, tints[i] or C.accent)
+		round(mk("Frame", {BackgroundColor3 = tints[i] or C.accent, Size = UDim2.new(0, 22, 0, 3), Position = UDim2.new(0.5, -11, 0, 0), BorderSizePixel = 0, ZIndex = 34}, cell), 2)
+		vals[i] = mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 9), Size = UDim2.new(1, 0, 0, 24), Font = FONT_BOLD, TextSize = 19, TextColor3 = tints[i] or C.accent, Text = "0", ZIndex = 34}, cell)
+		mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, 0, 0, 16), Font = FONT_MED, TextSize = 11, TextColor3 = C.sub, Text = cap, ZIndex = 34}, cell)
+	end
+	return vals
+end
+
+local heroUi, learnBox, shopBox, guardBox, rowA, farmToggle
+local lastFarmUi = nil
+
+-- ===== Tab Cày Quái =====
+safe("tab Cày Quái", function()
+	if Config.Mode == "Around" then Config.Mode = "Level" end
+	wipe(pFarm)
+	heroUi = hero(pFarm)
+	rowA = statRow(pFarm, {"Cấp", "Đã hạ", "Hạ mỗi giờ"})
+	sec(pFarm, "CÀY QUÁI")
+	farmToggle = toggle(pFarm, "Tự động cày quái", function() return State.Farm end, function(v)
+		State.Farm = v
+		if v then currentType = nil else setStatus("Tắt") end
+	end, "Tự chọn quái theo cấp, đủ cấp thì tự qua đảo")
+	toggle(pFarm, "Tự nhận nhiệm vụ", function() return State.Quest end, function(v) State.Quest = v end, "Bay tới NPC, nhận xong mới đi đánh")
+	local targetMap = {}
+	local AUTO_LABEL = "Tự động theo cấp"
+	dropdown(pFarm, "Mục tiêu", function()
+		targetMap = {[AUTO_LABEL] = {mode = "Level"}}
+		local arr = {{label = AUTO_LABEL, value = AUTO_LABEL}}
+		local list, bosses = {}, {}
+		for name, k in pairs(Known) do
+			if k.boss then bosses[#bosses + 1] = name else list[#list + 1] = {name = name, lv = k.level or 0} end
+		end
+		table.sort(list, function(a, b) return a.lv < b.lv end)
+		table.sort(bosses)
+		for _, m in ipairs(list) do
+			local label = string.format("%s (Cấp %s)", m.name, tostring(m.lv))
+			targetMap[label] = {mode = "Manual", name = m.name}
+			arr[#arr + 1] = {label = label, value = label}
+		end
+		for _, b in ipairs(bosses) do
+			local label = "Boss: " .. b
+			targetMap[label] = {mode = "Boss", name = b}
+			arr[#arr + 1] = {label = label, value = label}
+		end
+		return arr
+	end, function()
+		if Config.Mode == "Manual" and Config.TargetName then
+			local k = Known[Config.TargetName]
+			return string.format("%s (Cấp %s)", Config.TargetName, tostring(k and k.level or 0))
+		elseif Config.Mode == "Boss" and Config.BossName then
+			return "Boss: " .. Config.BossName
+		end
+		return AUTO_LABEL
+	end, function(v)
+		local e = targetMap[v]
+		if not e then return end
+		Config.Mode = e.mode
+		if e.mode == "Manual" then Config.TargetName = e.name elseif e.mode == "Boss" then Config.BossName = e.name end
+		currentType = nil
+	end)
+	sec(pFarm, "CHIẾN ĐẤU")
+	toggle(pFarm, "Gom quái thành cụm", function() return State.Bring end, function(v)
+		State.Bring = v
+		if v and not isnetworkowner then toast("Executor không có isnetworkowner: không kéo được quái, chỉ đứng giữa cụm") end
+	end, "Giữ quái dưới chân mỗi khung hình, không cho đi lại")
+	slider(pFarm, "Tốc độ đánh", 1, 20, 1, function() return Config.HitRate end, function(v)
+		Config.HitRate = v
+		Config.HitGap = 1 / v
+		Config.GapSet = Config.HitGap
+	end, "%d đòn/giây")
+	toggle(pFarm, "Luân phiên vũ khí", function() return State.SwapWeapon end, function(v) State.SwapWeapon = v end, "Đổi qua lại cận chiến và kiếm để đánh dày hơn, cần từ 2 vũ khí")
+	slider(pFarm, "Tốc độ bay", 100, 1000, 50, function() return Config.FlySpeed end, function(v)
+		Config.FlySpeed = v
+		if Run.fly then Run.fly.scale = 1 end
+	end, "%d studs/giây")
+	toggle(pFarm, "Dùng kỹ năng", function() return State.Skill.Z end, function(v)
+		for k in pairs(State.Skill) do State.Skill[k] = v end
+	end, "Z có sẵn; X, C, V cần dùng tay 1 lần để script học")
+	toggle(pFarm, "Giảm tiếng đánh", function() return State.QuietCombat end, function(v) State.QuietCombat = v end)
+	toggle(pFarm, "Chống chết", function() return State.AntiDeath end, function(v) State.AntiDeath = v end, "Máu dưới 35% thì lên cao chờ hồi đến 80% rồi cày tiếp")
+	sec(pFarm, "ĐÒN ĐÁNH NHANH")
+	learnBox = infoBox(pFarm, 40)
+	toggle(pFarm, "Học đòn đánh", function() return Run.learn and Run.learn.learning end, function(v)
+		if Run.learn then
+			Run.learn.learning = v
+			if v then Run.learn.atk, Run.learn.hit, Run.learn.note = nil, nil, "Đang học: hãy tự đánh trúng 1 con quái" end
+		else
+			toast("Thiếu phần mở rộng học đòn")
+		end
+	end, "Bật, tự đánh 1 con quái bằng tay, rồi tắt")
+	toggle(pFarm, "Dùng đòn đã học", function() return State.UseLearned end, function(v) State.UseLearned = v end, "Đánh bằng đúng lệnh game vừa học, theo tốc độ đánh ở trên")
+	sec(pFarm, "CỘNG ĐIỂM")
+	toggle(pFarm, "Tự cộng điểm chỉ số", function() return State.AutoStat end, function(v) State.AutoStat = v end)
+	local STAT_VN = {{"Cận chiến", "Melee"}, {"Phòng thủ", "Defense"}, {"Kiếm", "Sword"}, {"Súng", "Gun"}, {"Trái", "Blox Fruit"}}
+	dropdown(pFarm, "Cộng vào", function()
+		local arr = {}
+		for _, s in ipairs(STAT_VN) do arr[#arr + 1] = {label = s[1], value = s[1]} end
+		return arr
+	end, function()
+		for _, s in ipairs(STAT_VN) do
+			if s[2] == Config.StatChoice then return s[1] end
+		end
+		return STAT_VN[1][1]
+	end, function(v)
+		for _, s in ipairs(STAT_VN) do
+			if s[1] == v then Config.StatChoice = s[2] end
+		end
+	end)
+end)
+
+-- ===== Tab Định Vị (ESP) =====
+safe("tab Định Vị", function()
+	wipe(pFruit)
+	sec(pFruit, "HIỆN THỊ")
+	toggle(pFruit, "Quái thường", function() return State.EspMob end, function(v) State.EspMob = v end)
+	toggle(pFruit, "Boss", function() return State.EspBoss end, function(v) State.EspBoss = v end)
+	toggle(pFruit, "Người chơi", function() return State.EspPlayer end, function(v) State.EspPlayer = v end)
+	toggle(pFruit, "NPC", function() return State.EspNpc end, function(v) State.EspNpc = v end)
+	toggle(pFruit, "Trái cây", function() return State.EspFruit end, function(v) State.EspFruit = v end)
+	toggle(pFruit, "Rương", function() return State.EspChest end, function(v) State.EspChest = v end)
+	slider(pFruit, "Tầm nhìn", 100, 3000, 50, function() return Config.EspRange end, function(v) Config.EspRange = v end, "%d studs")
+end)
+
+-- ===== Tab Di Chuyển =====
+safe("tab Di Chuyển", function()
+	wipe(pTp)
+	local teleCat = "Vùng quái"
+	dropdown(pTp, "Điểm đến", function()
+		return {{label = "Vùng quái", value = "Vùng quái"}, {label = "NPC", value = "NPC"}, {label = "Người chơi", value = "Người chơi"},
+			{label = "Bản đồ", value = "Bản đồ"}, {label = "Xem camera", value = "Xem camera"}}
+	end, function() return teleCat end, function(v)
+		teleCat = v
+		rebuildTeleport()
+	end)
+	local tpList = makeList(pTp)
+	function rebuildTeleport()
+		tpList.clear()
+		local function go(getDest)
+			task.spawn(function()
+				local d = getDest()
+				if not d then toast("Không xác định được điểm đến") return end
+				toast(reach(d) and "Đã tới nơi" or "Thất bại hoặc server kéo lại")
+			end)
+		end
+		if teleCat == "Vùng quái" then
+			for _, z in ipairs(buildZones()) do
+				local label = string.gsub(z.label, "Lv ", "Cấp ")
+				tpList.item(label, function() go(function() return groundPos(z.center, 40, 150) end) end)
+			end
+		elseif teleCat == "NPC" then
+			if NPCFolder then
+				for _, n in ipairs(NPCFolder:GetChildren()) do
+					if rootOf(n) then
+						tpList.item(n.Name, function()
+							go(function()
+								local rr = rootOf(n)
+								return rr and (rr.Position + rr.CFrame.LookVector * 6 + Vector3.new(0, 3, 0))
+							end)
+						end)
+					end
+				end
+			end
+		elseif teleCat == "Bản đồ" then
+			if MapFolder then
+				for _, c in ipairs(MapFolder:GetChildren()) do
+					if c:IsA("Model") or c:IsA("BasePart") then
+						tpList.item(c.Name, function() go(function() return groundPos(c:GetPivot().Position, 300, 1500) end) end)
+					end
+				end
+			end
+		else
+			local others = {}
+			for _, pl in ipairs(Players:GetPlayers()) do
+				if pl ~= lp then others[#others + 1] = pl end
+			end
+			table.sort(others, function(a, b) return a.DisplayName:lower() < b.DisplayName:lower() end)
+			if teleCat == "Xem camera" then tpList.item("Dừng xem, trả camera về mình", function() spectate(nil) end) end
+			for _, pl in ipairs(others) do
+				local lv = pl:FindFirstChild("Level")
+				local text = string.format("%s (@%s)  Cấp %s", pl.DisplayName, pl.Name, tostring(lv and lv.Value or "?"))
+				if teleCat == "Xem camera" then
+					tpList.item("Xem: " .. text, function() spectate(pl) end)
+				else
+					tpList.item(text, function() task.spawn(tpToPlayer, pl) end)
+				end
+			end
+			if #others == 0 then tpList.item("Không có người chơi khác trong server", function() end) end
+		end
+	end
+	rebuildTeleport()
+end)
+
+-- ===== Tab Cửa Hàng: maintenance only =====
+safe("tab Cửa Hàng", function()
+	wipe(pShop)
+	shopBox = infoBox(pShop, 76)
+	shopBox.Text = "ĐANG BẢO TRÌ\nTab Cửa Hàng hiện chưa mở. Vui lòng quay lại sau."
+end)
+
+-- ===== Tab Cài Đặt =====
+safe("tab Cài Đặt", function()
+	wipe(pMisc)
+	sec(pMisc, "HIỆU NĂNG")
+	toggle(pMisc, "Siêu giảm lag", function() return State.UltraLite end, function(v)
+		if Run.ultra then Run.ultra(v) else toast("Thiếu phần mở rộng giảm lag") end
+	end, "Hạ đồ họa tối đa, tắt bóng, hiệu ứng và đổi vật liệu bản đồ; khôi phục vật liệu cần vào lại server")
+	toggle(pMisc, "Tắt hình ảnh 3D", function() return State.NoRender end, function(v)
+		State.NoRender = v
+		applyRender(v)
+	end, "Màn hình game đen, menu vẫn hiện, FPS cao nhất")
+	slider(pMisc, "Giới hạn khung hình (0 = mặc định)", 0, 120, 5, function() return Config.FpsCap end, function(v)
+		Config.FpsCap = v
+		applyFpsCap(v)
+	end)
+	sec(pMisc, "GIAO DIỆN")
+	slider(pMisc, "Cỡ menu", 0.6, 1.2, 0.05, function() return Config.UIScale end, function(v)
+		Config.UIScale = v
+		applyUIScale()
+	end, "x%.2f")
+	toggle(pMisc, "Tuyết rơi trên menu", function() return State.Snow end, function(v) State.Snow = v end)
+	sec(pMisc, "BẢO VỆ")
+	guardBox = infoBox(pMisc, 40)
+	toggle(pMisc, "Chống văng", function() return State.AntiKick end, function(v) State.AntiKick = v end, "Chặn Kick do script game gọi; Kick từ server thì không chặn được")
+	toggle(pMisc, "Tự vào lại khi bị ngắt kết nối", function() return State.AutoRejoin end, function(v) State.AutoRejoin = v end, "Vào lại, nạp lại script, tự bật cày")
+	toggle(pMisc, "Chặn remote nghi vấn", function() return State.BlockReports end, function(v) State.BlockReports = v end, "Đoán theo tên, có thể chặn nhầm; mặc định tắt")
+	sec(pMisc, "CÔNG CỤ")
+	button(pMisc, "Gỡ script", function()
+		if env.FrostFarmUnload then env.FrostFarmUnload() end
+	end)
+end)
+
+-- ===== Nhãn tab, tiêu đề, nút bật/tắt bằng tiếng Việt =====
+local TAB_VN = {Farm = "Cày Quái", Shop = "Cửa Hàng", ["Fruit/ESP"] = "Định Vị", Tele = "Di Chuyển", ["Cài đặt"] = "Cài Đặt"}
+for key, vn in pairs(TAB_VN) do
+	local t = tabs[key]
+	if t then
+		t.lbl.Text = vn
+		t.lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	end
+end
+paneTitle:GetPropertyChangedSignal("Text"):Connect(function()
+	local vn = TAB_VN[paneTitle.Text]
+	if vn then paneTitle.Text = vn end
+end)
+paneTitle.Text = TAB_VN[paneTitle.Text] or paneTitle.Text
+pillStat:GetPropertyChangedSignal("Text"):Connect(function()
+	if pillStat.Text == "FARM" then pillStat.Text = "CÀY" elseif pillStat.Text == "OFF" then pillStat.Text = "TẮT" end
+end)
+pillSub:GetPropertyChangedSignal("Text"):Connect(function()
+	if string.find(pillSub.Text, "Lv ", 1, true) then pillSub.Text = string.gsub(pillSub.Text, "Lv ", "Cấp ") end
+end)
+local VIET = {["Frost Farm"] = "Cày Tuyết", ["FROST FARM"] = "CÀY TUYẾT"}
+for _, d in ipairs(gui:GetDescendants()) do
+	if d:IsA("TextLabel") or d:IsA("TextButton") then
+		local vn = VIET[d.Text]
+		if vn then d.Text = vn end
+	end
+end
+
+-- ===== Làm sáng các gradient cứng màu tối (chạy SAU khi dựng tab mới; thẻ tổng quan tự dùng màu riêng nên bỏ qua) =====
+local function lift(c) return c:Lerp(Color3.fromRGB(112, 152, 232), 0.55) end
+for _, g in ipairs(gui:GetDescendants()) do
+	if g:IsA("UIGradient") and not (heroUi and g.Parent == heroUi.title.Parent) then
+		local nk = {}
+		for i, k in ipairs(g.Color.Keypoints) do nk[i] = ColorSequenceKeypoint.new(k.Time, lift(k.Value)) end
+		g.Color = ColorSequence.new(nk)
+	end
+end
+T.ddBg = lift(T.ddBg)
+T.pill = lift(T.pill)
+pill.BackgroundColor3 = T.pill
+
+-- Avatar người chơi trên nút bật/tắt: thử lại bằng rbxthumb nếu GetUserThumbnailAsync không trả ảnh
+local av = gui:FindFirstChild("ProfileAvatar", true)
+if av and av:IsA("ImageLabel") then
+	task.spawn(function()
+		task.wait(2)
+		if av.Parent and av.Image == "" then
+			av.Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", lp.UserId)
+		end
+	end)
+end
+
+-- ===== Vòng cập nhật chữ (0.3 giây, chỉ khi menu đang mở) =====
+task.spawn(function()
+	while Alive do
+		task.wait(0.3)
+		pcall(function()
+			if farmToggle and lastFarmUi ~= State.Farm then   -- đồng bộ công tắc khi trạng thái đổi từ bên ngoài (chống chết, tự bật sau khi vào lại)
+				lastFarmUi = State.Farm
+				farmToggle.refresh(true)
+			end
+			if not win.Visible then return end
+			if rowA then
+				local perHour = (Run.farmSecs or 0) > 0 and math.floor(Run.kills / Run.farmSecs * 3600) or 0
+				rowA[1].Text = tostring(myLevel())
+				rowA[2].Text = tostring(Run.kills)
+				rowA[3].Text = tostring(perHour)
+			end
+			if heroUi and heroUi.title.Parent then
+				local b, f = Run.bring, Run.fly
+				local status = (string.gsub(Run.status, "Lv", "Cấp"))
+				heroUi.title.Text = State.Farm and status or "Đang tắt"
+				heroUi.dot.BackgroundColor3 = State.Farm and C.good or C.off
+				local qa = Q.active
+				if qa and tonumber(qa.need) and tonumber(qa.need) > 0 then
+					local ratio = math.clamp((tonumber(qa.progress) or 0) / tonumber(qa.need), 0, 1)
+					heroUi.sub.Text = string.format("Nhiệm vụ: %s  %s/%s", tostring(qa.mob), tostring(qa.progress or 0), tostring(qa.need))
+					heroUi.fill.Size = UDim2.fromScale(ratio, 1)
+				else
+					heroUi.sub.Text = "Nhiệm vụ: " .. tostring(Q.last)
+					heroUi.fill.Size = UDim2.fromScale(0, 1)
+				end
+				heroUi.info.Text = string.format("Bay %d  |  %.1f đòn/giây  |  Trúng %d%%  |  Gom %d/%d  |  Vũ khí %d",
+					math.floor(math.clamp(Config.FlySpeed * (f and f.scale or 1), 120, 1000)), 1 / math.max(0.05, Run.attackGap or Config.HitGap), hitRate(),
+					b.moved + b.held, b.cand + 1, Run.swapTools or 0)
+			end
+			if learnBox and learnBox.Parent and Run.learn then learnBox.Text = Run.learn.note end
+			if guardBox and guardBox.Parent and Run.guard then
+				local g = Run.guard
+				guardBox.Text = string.format("Đã chặn %d lệnh  |  Ngắt kết nối %d lần\n%s", g.blocked, g.disconnects, g.last)
+			end
+
+		end)
+	end
+end)
+
+ end)
+ if not ok then warn("[Cày Tuyết] uiext lỗi chạy: " .. tostring(e)) end
+end)()
+
+; (function()
+ local ok, e = pcall(function()
+-- Frost Farm UI EXT2: mục TỰ ĐỘNG ở cuối tab Cày Quái (gom về điểm spawn, Haki). CHƯA CHẠY THỬ trong game.
+-- Chạy trong phạm vi hàm UI, sau uiext.
+local function sec2(p, text)
+	local row = mk("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = p:next(), ZIndex = 33}, p.frame)
+	round(mk("Frame", {BackgroundColor3 = C.accent, Size = UDim2.fromOffset(4, 14), Position = UDim2.fromOffset(2, 8), BorderSizePixel = 0, ZIndex = 34}, row), 2)
+	mk("TextLabel", {BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 2), Size = UDim2.new(1, -14, 1, -2), Font = FONT_BOLD, TextSize = 12,
+		TextColor3 = C.accent, TextXAlignment = Enum.TextXAlignment.Left, Text = text, ZIndex = 34}, row)
+end
+local spawnBox, hakiBox
+local okUi, errUi = pcall(function()
+	pcall(sec2, pFarm, "TỰ ĐỘNG")
+	toggle(pFarm, "Gom quái về điểm spawn", function() return State.BringAtSpawn end, function(v) State.BringAtSpawn = v end,
+		"Kéo quái cùng loại về đúng điểm spawn thay vì giữa cụm; chỉ kéo được quái mà bạn có quyền network")
+	spawnBox = infoBox(pFarm, 30)
+	toggle(pFarm, "Tự bật Haki vũ khí", function() return State.AutoHaki end, function(v) State.AutoHaki = v end,
+		"Bật lại Haki khi đang tắt; cần học lệnh 1 lần ở mục dưới")
+	hakiBox = infoBox(pFarm, 40)
+	toggle(pFarm, "Học Haki", function() return Run.haki and Run.haki.learning end, function(v)
+		if not Run.haki then
+			toast("Thiếu phần mở rộng Haki")
+		elseif v then
+			Run.haki.start()
+		else
+			Run.haki.cancel()
+		end
+	end, "Tắt Haki, bật mục này, đợi 2 giây, bấm Haki 1 lần trong game")
+end)
+if not okUi then warn("[Cày Tuyết] lỗi dựng mục Tự động: " .. tostring(errUi)) end
+task.spawn(function()
+	while Alive do
+		task.wait(0.5)
+		pcall(function()
+			if spawnBox and spawnBox.Parent then spawnBox.Text = Run.spawnText or "Điểm tụ: chưa gom lần nào" end
+			if hakiBox and hakiBox.Parent and Run.haki then hakiBox.Text = Run.haki.text() end
+		end)
+	end
+end)
+
+ end)
+ if not ok then warn("[Cày Tuyết] uiext2 lỗi chạy: " .. tostring(e)) end
+end)()
 
 end
 
-return __FrostFarmBuildUI()
+local __FrostFarmResult = __FrostFarmBuildUI()
+
+task.spawn(function()
+ local ok, err = pcall(function()
+--[[
+  Frost Farm FX | lớp hiệu ứng giao diện chạy RIÊNG sau khi menu đã dựng xong.
+  CHƯA CHẠY THỬ trong game. Không sửa frostfarm_ui.lua; chỉ thêm hiệu ứng lên giao diện có sẵn nên nếu file này lỗi thì menu và farm vẫn chạy bình thường.
+  Thêm: nhấn nút co nhẹ + gợn sóng, viền thẻ sáng khi rê chuột, viền cửa sổ chuyển màu xoay chậm,
+  sóng lan quanh pill khi đang FARM. Nút/thẻ tạo sau này (danh sách Tele, dropdown) cũng tự có hiệu ứng.
+]]
+
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+
+local host = (gethui and gethui()) or game:GetService("CoreGui")
+local gui = host:FindFirstChild("FrostFarm") or host:WaitForChild("FrostFarm", 10)
+if not gui then
+	warn("[FrostFarmFX] không thấy giao diện FrostFarm, bỏ qua")
+	return
+end
+
+local ACCENT = Color3.fromRGB(112, 207, 235)
+local GOOD = Color3.fromRGB(88, 196, 158)
+local alive, conns = true, {}
+local function bind(sig, fn)
+	local ok, c = pcall(function() return sig:Connect(fn) end)
+	if ok and c then conns[#conns + 1] = c end
+	return c
+end
+gui.Destroying:Connect(function()
+	alive = false
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+end)
+
+local function tw(o, t, props, style, dir)
+	local x = TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+	x:Play()
+	return x
+end
+local function isPress(i)
+	return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
+end
+local function safe(name, fn)
+	local ok, err = pcall(fn)
+	if not ok then warn("[FrostFarmFX] " .. name .. ": " .. tostring(err)) end
+end
+
+-- Nhận diện cửa sổ chính và pill theo kích thước / ZIndex đã đặt trong frostfarm_ui.lua
+local win, pill
+for _, c in ipairs(gui:GetChildren()) do
+	if c:IsA("Frame") then
+		if c.ClipsDescendants and c.ZIndex == 30 then win = c end
+		if c.Size.X.Offset == 176 and c.Size.Y.Offset == 44 then pill = c end
+	end
+end
+
+-- ===== Nút: co nhẹ khi nhấn + gợn sóng (nút đủ lớn) =====
+local handledBtn = setmetatable({}, {__mode = "k"})
+local function scaleAbove(o)
+	local s, cur = 1, o.Parent
+	while cur and cur ~= gui do
+		local u = cur:FindFirstChildOfClass("UIScale")
+		if u then s = s * u.Scale end
+		cur = cur.Parent
+	end
+	return s
+end
+local function setupButton(b)
+	if handledBtn[b] then return end
+	handledBtn[b] = true
+	if b.Name == "SnowHitZone" then return end
+	local par = b.Parent
+	if par and par:IsA("GuiObject") and par.Size.Y.Offset == 5 then return end   -- vùng chạm của thanh trượt
+	local us = Instance.new("UIScale")
+	us.Parent = b
+	bind(b.InputBegan, function(i)
+		if not isPress(i) then return end
+		tw(us, 0.07, {Scale = 0.965})
+		task.delay(0.12, function()
+			if us.Parent then tw(us, 0.2, {Scale = 1}, Enum.EasingStyle.Back) end
+		end)
+		local sz = b.AbsoluteSize
+		if sz.X < 100 or sz.Y < 34 then return end
+		local s = scaleAbove(b)
+		local lx = (i.Position.X - b.AbsolutePosition.X) / s
+		local ly = (i.Position.Y - b.AbsolutePosition.Y) / s
+		b.ClipsDescendants = true
+		local r = Instance.new("Frame")
+		r.AnchorPoint = Vector2.new(0.5, 0.5)
+		r.Position = UDim2.fromOffset(lx, ly)
+		r.Size = UDim2.fromOffset(0, 0)
+		r.BackgroundColor3 = Color3.new(1, 1, 1)
+		r.BackgroundTransparency = 0.82
+		r.BorderSizePixel = 0
+		r.ZIndex = b.ZIndex + 1
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(1, 0)
+		corner.Parent = r
+		r.Parent = b
+		local d = math.max(sz.X, sz.Y) / s * 1.7
+		tw(r, 0.45, {Size = UDim2.fromOffset(d, d), BackgroundTransparency = 1})
+		task.delay(0.5, function() r:Destroy() end)
+	end)
+end
+
+-- ===== Thẻ: viền sáng khi rê chuột =====
+local handledStroke = setmetatable({}, {__mode = "k"})
+local function setupStroke(st)
+	if handledStroke[st] then return end
+	handledStroke[st] = true
+	local par = st.Parent
+	if not (par and par:IsA("GuiObject")) or par == win or par == pill then return end
+	local baseT, baseC = st.Transparency, st.Color
+	if baseT < 0.85 or baseT > 0.95 then return end
+	if win and not par:IsDescendantOf(win) then return end
+	bind(par.MouseEnter, function() tw(st, 0.14, {Transparency = 0.55, Color = ACCENT}) end)
+	bind(par.MouseLeave, function() tw(st, 0.2, {Transparency = baseT, Color = baseC}) end)
+end
+
+local function consider(d)
+	if not alive then return end
+	if d:IsA("GuiButton") then
+		safe("nút", function() setupButton(d) end)
+	elseif d:IsA("UIStroke") then
+		safe("viền thẻ", function() setupStroke(d) end)
+	end
+end
+for _, d in ipairs(gui:GetDescendants()) do consider(d) end
+bind(gui.DescendantAdded, function(d)
+	if d:IsA("GuiButton") or d:IsA("UIStroke") then task.defer(consider, d) end
+end)
+
+-- The main window already has its own rounded gradient and UIStroke.
+-- Detached shadow frames can expose rectangular edges outside rounded corners
+-- on scaled mobile layouts, so this layer intentionally creates no shadow.
+
+-- ===== Viền cửa sổ chuyển màu xoay chậm =====
+safe("viền chuyển màu", function()
+	if not win then return end
+	local st = win:FindFirstChildOfClass("UIStroke")
+	if not st then return end
+	st.Transparency = 0.62
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, ACCENT),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(235, 242, 250)),
+		ColorSequenceKeypoint.new(1, ACCENT),
+	})
+	g.Parent = st
+	local t0 = os.clock()
+	bind(RunService.RenderStepped, function()
+		if win.Visible then g.Rotation = ((os.clock() - t0) * 28) % 360 end
+	end)
+end)
+
+-- ===== Sóng lan quanh pill khi đang FARM =====
+safe("sóng pill", function()
+	if not pill then return end
+	local statL
+	for _, d in ipairs(pill:GetDescendants()) do
+		if d:IsA("TextLabel") and d.TextSize == 9 then
+			statL = d
+			break
+		end
+	end
+	if not statL then return end
+	local function ping()
+		local r = Instance.new("Frame")
+		r.AnchorPoint = Vector2.new(0.5, 0.5)
+		r.Position = UDim2.fromScale(0.5, 0.5)
+		r.Size = UDim2.fromScale(1, 1)
+		r.BackgroundTransparency = 1
+		r.BorderSizePixel = 0
+		r.ZIndex = 59
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, 22)
+		c.Parent = r
+		local s = Instance.new("UIStroke")
+		s.Color = GOOD
+		s.Thickness = 2
+		s.Transparency = 0.35
+		s.Parent = r
+		r.Parent = pill
+		tw(r, 1.2, {Size = UDim2.new(1, 22, 1, 22)})
+		tw(s, 1.2, {Transparency = 1})
+		task.delay(1.3, function() r:Destroy() end)
+	end
+	task.spawn(function()
+		while alive do
+			if statL.Text == "FARM" then
+				ping()
+				task.wait(1.6)
+			else
+				task.wait(0.4)
+			end
+		end
+	end)
+end)
+
+print("[FrostFarmFX] đã nạp hiệu ứng giao diện")
+
+ end)
+ if not ok then warn("[Cày Tuyết FX] lỗi chạy: " .. tostring(err)) end
+end)
+
+return __FrostFarmResult
