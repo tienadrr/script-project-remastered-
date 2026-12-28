@@ -1,6 +1,6 @@
--- Frost Farm loader: core + ext..ext6 + UI + uiext. Mỗi mảnh mở rộng được biên dịch riêng trước; mảnh lỗi cú pháp bị bỏ và in rõ tên file + dòng lỗi; lỗi lúc chạy của từng mảnh cũng được in ra.
+-- Frost Farm loader: core + ext..ext7 + UI + uiext + uiext2. Mỗi mảnh mở rộng được biên dịch riêng trước; mảnh lỗi cú pháp bị bỏ và in rõ tên file + dòng lỗi; lỗi lúc chạy của từng mảnh cũng được in ra.
 local BASE = "https://raw.githubusercontent.com/tienadrr/script-project-remastered-/main/"
-local BUILD = "20261228-aurora-6"
+local BUILD = "20261228-aurora-7"
 
 local function get(file)
 	local ok, body = pcall(game.HttpGet, game, BASE .. file .. "?v=" .. BUILD)
@@ -27,10 +27,11 @@ local function piece(file)
 	return src
 end
 local exts = {}
-for _, name in ipairs({"frostfarm_ext.lua", "frostfarm_ext2.lua", "frostfarm_ext3.lua", "frostfarm_ext4.lua", "frostfarm_ext5.lua", "frostfarm_ext6.lua"}) do
+for _, name in ipairs({"frostfarm_ext.lua", "frostfarm_ext2.lua", "frostfarm_ext3.lua", "frostfarm_ext4.lua", "frostfarm_ext5.lua", "frostfarm_ext6.lua", "frostfarm_ext7.lua"}) do
 	exts[#exts + 1] = {label = name, src = piece(name)}
 end
 local uiext = piece("frostfarm_uiext.lua")
+local uiext2 = piece("frostfarm_uiext2.lua")
 
 local nl = string.char(10)
 -- Mảnh mở rộng chạy trong pcall; lỗi lúc chạy in ra với tên mảnh. Dấu ; ngay đầu để không dính với câu lệnh trước.
@@ -48,6 +49,7 @@ local function compose(withExt)
 	parts[#parts + 1] = "local function __FrostFarmBuildUI()"
 	parts[#parts + 1] = ui
 	if withExt and uiext then parts[#parts + 1] = wrap("uiext", uiext) end
+	if withExt and uiext2 then parts[#parts + 1] = wrap("uiext2", uiext2) end
 	parts[#parts + 1] = "end"
 	parts[#parts + 1] = "return __FrostFarmBuildUI()"
 	return table.concat(parts, nl)
