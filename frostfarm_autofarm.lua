@@ -62,15 +62,156 @@ local State = {
 	AutoDodge = false, AutoReach = true, AutoPace = true, Sweep = true, Snow = true,
 	Bring = true, Highlight = true, QuietCombat = true,
 }
+
+
 local Run = {kills = 0, status = "Tắt", tpFails = 0, lastFail = "chưa có", attackGap = 0.1,
-	dmg = {}, brought = 0, pendingToast = nil, 
-	reach = 0, rev = 0, pace = 1, goodReach = 0, learned = 0, paceFired = 0, paceLanded = 0, fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
+	dmg = {}, brought = 0, pendingToast = nil,
+	reach = 0, rev = 0, pace = 1, goodReach = 0, learned = 0, paceFired = 0, paceLanded = 0,
+	fired = 0, landed = 0, sweeps = 0, bring = {cand = 0, moved = 0, notOwned = 0, far = 0, held = 0}}
+
+
 
 -- ===== Lưu / nạp =====
 local SAVE_FILE = "FrostFarm.json"
 local SAVE_CFG = {"TweenSpeed", "AttackInterval", "FarArea", "LevelMargin", "AroundRadius", "BringRadius", "BringMax",
 	"SafeLow", "SafeHigh", "Mode", "TargetName", "BossName", "TeleportMode",
 	"FarmDist", "FarmHeight", "BringMin", "DodgeHp", "DodgeCooldown", "UIScale", "DodgeKey"}
+
+
+local SAVE_ST = {"Quest", "Bring", "Highlight", "AutoReach", "AutoPace", "Sweep", "Snow", "QuietCombat"}
+
+
+local function saveSettings()
+	if not writefile then return false end
+	local d = {ver = 3, cfg = {}, st = {}}
+	for _, k in ipairs(SAVE_CFG) do d.cfg[k] = Config[k] end
+	for _, k in ipairs(SAVE_ST) do d.st[k] = State[k] end
+	return pcall(writefile, SAVE_FILE, HttpService:JSONEncode(d))
+end
+local function loadSettings()
+	if not (isfile and readfile and isfile(SAVE_FILE)) then return false end
+	local ok, d = pcall(function() return HttpService:JSONDecode(readfile(SAVE_FILE)) end)
+	if not ok or type(d) ~= "table" then return false end
+	local fresh = d.ver == 3   -- file cũ: bỏ giá trị tầm đứng/gom cũ để dùng mặc định mới
+	for _, k in ipairs(SAVE_CFG) do
+		local v = d.cfg and d.cfg[k]
+		if (k == "FarmDist" or k == "BringRadius" or k == "BringMax") and not fresh then v = nil end
+		if v ~= nil and (type(v) == "number" or type(v) == "string") and (Config[k] == nil or type(Config[k]) == type(v)) then Config[k] = v end
+	end
+	for _, k in ipairs(SAVE_ST) do
+		if d.st and type(d.st[k]) == "boolean" then State[k] = d.st[k] end
+	end
+	return true
+end
+loadSettings()
+-- Các trợ lý mặc định bật; Auto Farm vẫn do người dùng tự khởi động.
+State.Quest, State.Bring, State.Sweep = true, true, true
+State.AutoReach, State.AutoPace, State.Snow = true, true, true
+-- Không cho nhịp đánh xuống thấp hơn cooldown game báo về.
+local function clampCfg()
+	Config.SpeedMul = 1
+	Config.AttackInterval = math.clamp(Config.AttackInterval, 0.1, 0.5)
+	Config.FarmDist = math.clamp(Config.FarmDist, Config.FarmDistMin, 18)
+	Config.FarmHeight = math.clamp(Config.FarmHeight, 0, 16)
+	Config.BringMin = math.clamp(math.floor(Config.BringMin), 1, 8)
+	Config.BringRadius = math.clamp(Config.BringRadius, 50, 500)
+	Config.DodgeHp = math.clamp(Config.DodgeHp, 0.2, 0.9)
+	Config.DodgeCooldown = math.clamp(Config.DodgeCooldown, 0.5, 5)
+	Config.UIScale = math.clamp(Config.UIScale, 0.6, 1.2)
+end
+clampCfg()
+Run.reach = Config.FarmDist
+
+-- ===== Helper =====
+local function char() return lp.Character end
+local function hrp() local c = char(); return c and c:FindFirstChild("HumanoidRootPart") end
+local function hum() local c = char(); return c and c:FindFirstChildOfClass("Humanoid") end
+local function heldTool() local c = char(); return c and c:FindFirstChildOfClass("Tool") end
+local function myLevel() local v = lp:FindFirstChild("Level"); return (v and tonumber(v.Value)) or 1 end
+
+local C = {   -- Aurora Frost: navy sâu, băng lam và ánh cực quang
+	bg = Color3.fromRGB(20, 29, 45), side = Color3.fromRGB(15, 23, 37), card = Color3.fromRGB(29, 42, 61),
+	card2 = Color3.fromRGB(39, 58, 82), hover = Color3.fromRGB(48, 73, 99), accent = Color3.fromRGB(112, 207, 235),
+	red = Color3.fromRGB(229, 104, 121), good = Color3.fromRGB(88, 196, 158), text = Color3.fromRGB(235, 243, 250),
+	sub = Color3.fromRGB(160, 179, 199), off = Color3.fromRGB(52, 70, 94), dark = Color3.fromRGB(15, 23, 37),
+	line = Color3.new(1, 1, 1),
+}
+local function mk(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	if parent then o.Parent = parent end
+	return o
+end
+local function round(o, r)
+	mk("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o)
+	return o
+end
+
+local gui = mk("ScreenGui", {Name = "FrostFarm", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, IgnoreGuiInset = true, DisplayOrder = 999})
+if syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
+gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+local toastL = mk("TextLabel", {BackgroundColor3 = C.card, TextColor3 = C.text, Font = Enum.Font.GothamMedium, TextSize = 13, AutomaticSize = Enum.AutomaticSize.X,
+	Size = UDim2.fromOffset(0, 32), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, -40), Visible = false, ZIndex = 60, Text = ""}, gui)
+round(toastL, 16)
+mk("UIPadding", {PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16)}, toastL)
+mk("UIStroke", {Color = C.accent, Thickness = 1}, toastL)
+local toastState = {token = 0, text = nil, at = -math.huge}
+local function toast(message)
+	local now = os.clock()
+	if message == toastState.text and now - toastState.at < 3 then return end
+	toastState.text, toastState.at = message, now
+	toastState.token = toastState.token + 1
+	local mine = toastState.token
+	toastL.Text, toastL.Visible = message, true
+	toastL.Position = UDim2.new(0.5, 0, 0, -40)
+	TweenService:Create(toastL, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position = UDim2.new(0.5, 0, 0, 12)}):Play()
+	task.delay(2.4, function()
+		if mine ~= toastState.token then return end
+		TweenService:Create(toastL, TweenInfo.new(0.2), {Position = UDim2.new(0.5, 0, 0, -40)}):Play()
+		task.delay(0.22, function()
+			if mine == toastState.token then toastL.Visible = false end
+		end)
+	end)
+end
+
+-- ===== Quái =====
+local mobs = {}
+for _, m in ipairs(EnemiesFolder:GetChildren()) do mobs[m] = true end
+bind(EnemiesFolder.ChildAdded, function(m) mobs[m] = true end)
+bind(EnemiesFolder.ChildRemoved, function(m) mobs[m] = nil end)
+
+local function rootOf(m) return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart end
+local function alive(m)
+	if not (m and m.Parent) then return false end
+	local h = m:FindFirstChildOfClass("Humanoid")
+	return h ~= nil and h.Health > 0 and rootOf(m) ~= nil
+end
+local function validPos(p) return math.abs(p.Y) < Config.YLimit end
+local function isBoss(m) return m:GetAttribute("IsBoss") == true end
+local function mobLevel(m)
+	local s = m:GetAttribute("SpawnPartName")
+	if type(s) == "string" then
+		local lv = tonumber(string.match(s, "Lv%.%s*(%d+)"))
+		if lv then return lv end
+	end
+	local a = m:GetAttribute("Level")
+	if type(a) == "number" and a > 1 then return a end
+	local v = m:FindFirstChild("Level")
+	if v and v:IsA("ValueBase") and type(v.Value) == "number" and v.Value > 1 then return v.Value end
+	return nil
+end
+
+-- Bảng quest (LevelReq, Task = {tên quái = số lượng}) đọc từ ReplicatedStorage.QuestData và Modules.Quests của chính game, không chép tay.
+local Q = {byMob = {}, active = nil, nextTry = 0, busy = false, eventReady = false, last = "chưa gửi", lastAbandon = -100, lastName = nil, loaded = 0, lastEventAt = 0}
+Q.npc = {BanditQuest1 = Vector3.new(1059, 17, 1550), MarineQuest = Vector3.new(-2709, 23, 2105),
+	JungleQuest = Vector3.new(-1598, 36, 153), BuggyQuest1 = Vector3.new(-1141, 4, 3832)}
+Q.npcNames = {
+	BanditQuest1 = "Bandit Quest Giver",
+	MarineQuest = "Marine Quest Giver",
+	JungleQuest = "Adventure",
+	BuggyQuest1 = "Pirate Adventurer",
+}
 
 -- Tìm NPC đang có trong Workspace trước; nếu game chưa stream NPC thì dùng điểm đứng đã quan sát.
 local function resolveQuestNpc(entry)
