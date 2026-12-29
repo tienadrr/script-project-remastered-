@@ -1,3 +1,4 @@
+;(function() local ok, e = pcall(function()
 -- Frost Farm EXT7: nhịp đánh theo thanh "đòn/giây" cho cả đòn thường, gom quái về đúng điểm spawn, tự bật Haki vũ khí bằng lệnh học từ lần bạn bật tay.
 -- CHƯA CHẠY THỬ trong game và CHƯA biên dịch (sandbox không có Luau). Chạy sau ext6, trước UI.
 -- Dữ liệu CHƯA CÓ: tên remote và tham số của Haki. Script học chúng từ lần bạn bật tay, không đoán.
@@ -304,3 +305,5 @@ task.spawn(function()
 		end)
 	end
 end)
+
+end) if not ok then warn("[Cày Tuyết] frostfarm_ext7.lua lỗi chạy: " .. tostring(e)) end end)()

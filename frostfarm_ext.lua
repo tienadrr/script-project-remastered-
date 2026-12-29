@@ -1,3 +1,4 @@
+;(function() local ok, e = pcall(function()
 -- Frost Farm EXT (Aurora): bay siêu tốc, vòng farm mượt, gom quái, giảm ồn, bảng màu sáng.
 -- CHƯA CHẠY THỬ trong game (chưa có môi trường Luau để biên dịch). Chạy sau core, trước UI, bọc trong pcall.
 -- Ghi đè các hàm local của core bằng phép gán: reach, walkToQuestNpc, resolveQuestNpc, farmStep, attack.
@@ -432,3 +433,5 @@ if hookmetamethod and getnamecallmethod then
 		return oldNC(self, ...)
 	end)
 end
+
+end) if not ok then warn("[Cày Tuyết] frostfarm_ext.lua lỗi chạy: " .. tostring(e)) end end)()

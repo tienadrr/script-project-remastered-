@@ -1,3 +1,4 @@
+;(function() local ok, e = pcall(function()
 -- Frost Farm EXT2: định vị (ESP) nhiều loại, cửa hàng mua trực tiếp (học lệnh mua từ 1 lần mua tay), tự lưu cài đặt.
 -- CHƯA CHẠY THỬ trong game. Chạy sau ext, trước UI, bọc trong pcall.
 -- Không có dữ liệu remote mua hàng trong kho: Shop chỉ gọi lệnh mà chính bạn đã mua tay (học mẫu), không tự bịa tên remote.
@@ -442,3 +443,5 @@ function Shop.buy(item)
 	Shop.last = ok and ("Mua " .. item.name .. ": phản hồi " .. serShort(res, 0)) or ("Lỗi: " .. tostring(res))
 	return ok, Shop.last
 end
+
+end) if not ok then warn("[Cày Tuyết] frostfarm_ext2.lua lỗi chạy: " .. tostring(e)) end end)()

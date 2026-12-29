@@ -1,3 +1,4 @@
+;(function() local ok, e = pcall(function()
 -- Frost Farm UI EXT v6 (Aurora): thẻ tổng quan có thanh tiến độ nhiệm vụ, tiêu đề mục có dải màu, gọn gàng, Việt hoá.
 -- Chạy trong phạm vi hàm UI. CHƯA CHẠY THỬ trong game. Mỗi tab dựng trong pcall riêng: lỗi tab nào in cảnh báo tab đó.
 local function safe(label, fn)
@@ -361,19 +362,7 @@ for _, d in ipairs(gui:GetDescendants()) do
 	end
 end
 
--- ===== Làm sáng các gradient cứng màu tối (chạy SAU khi dựng tab mới; thẻ tổng quan tự dùng màu riêng nên bỏ qua) =====
-local function lift(c) return c:Lerp(Color3.fromRGB(112, 152, 232), 0.55) end
-for _, g in ipairs(gui:GetDescendants()) do
-	if g:IsA("UIGradient") and not (heroUi and g.Parent == heroUi.title.Parent) then
-		local nk = {}
-		for i, k in ipairs(g.Color.Keypoints) do nk[i] = ColorSequenceKeypoint.new(k.Time, lift(k.Value)) end
-		g.Color = ColorSequence.new(nk)
-	end
-end
-T.ddBg = lift(T.ddBg)
-T.pill = lift(T.pill)
-pill.BackgroundColor3 = T.pill
-
+-- (bản Liquid Glass: bỏ đoạn làm sáng gradient cũ để không phá lớp kính; màu do chủ đề quản lý)
 -- Avatar người chơi trên nút bật/tắt: thử lại bằng rbxthumb nếu GetUserThumbnailAsync không trả ảnh
 local av = gui:FindFirstChild("ProfileAvatar", true)
 if av and av:IsA("ImageLabel") then
@@ -431,3 +420,5 @@ task.spawn(function()
 		end)
 	end
 end)
+
+end) if not ok then warn("[Cày Tuyết] uiext lỗi chạy: " .. tostring(e)) end end)()

@@ -1,3 +1,4 @@
+;(function() local ok, e = pcall(function()
 -- Frost Farm EXT6: gom quái bám giữ mỗi khung hình, luân phiên vũ khí, tốc độ đánh theo đòn/giây, siêu giảm lag.
 -- CHƯA CHẠY THỬ trong game. Chạy sau ext5, trước UI.
 -- Ghi chú: "Nhịp đánh 0,5" trước đây là 0,5 GIÂY mỗi đòn (chậm). Bản này đổi sang đòn/giây: số càng lớn càng nhanh.
@@ -209,3 +210,5 @@ local function ultra(on)
 end
 Run.ultra = ultra
 if State.UltraLite then task.delay(4, function() if Alive then ultra(true) end end) end
+
+end) if not ok then warn("[Cày Tuyết] frostfarm_ext6.lua lỗi chạy: " .. tostring(e)) end end)()

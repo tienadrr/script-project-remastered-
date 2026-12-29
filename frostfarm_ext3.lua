@@ -1,3 +1,4 @@
+;(function() local ok, e = pcall(function()
 -- Frost Farm EXT3: nhịp đòn cố định 0,10s, vòng farm gom quái nhanh hơn, học NPC quest, tự thoát kẹt, tự nhặt trái.
 -- CHƯA CHẠY THỬ trong game. Chạy sau ext2, trước UI. Ghi đè attack và farmStep của ext (bản trong ext trở thành dự phòng khi ext3 lỗi).
 local Fly = Run.fly
@@ -374,3 +375,5 @@ task.spawn(function()
 		end
 	end
 end)
+
+end) if not ok then warn("[Cày Tuyết] frostfarm_ext3.lua lỗi chạy: " .. tostring(e)) end end)()

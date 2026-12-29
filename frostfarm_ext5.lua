@@ -1,3 +1,4 @@
+;(function() local ok, e = pcall(function()
 -- Frost Farm EXT5: học và phát lại đòn RegisterAttack/RegisterHit của chính game, chống chết, nhịp đánh mặc định 0,50s, ghi nhật ký remote lạ.
 -- CHƯA CHẠY THỬ trong game. Chạy sau ext4, trước UI.
 -- Dữ liệu ProjectRemastered_Data.json chỉ có TÊN remote/module, KHÔNG có tham số gọi hay mã nguồn: nên đòn đánh được HỌC từ lần đánh tay, không tự bịa tham số.
@@ -171,3 +172,5 @@ task.spawn(function()
 		end
 	end
 end)
+
+end) if not ok then warn("[Cày Tuyết] frostfarm_ext5.lua lỗi chạy: " .. tostring(e)) end end)()

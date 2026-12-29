@@ -1,3 +1,4 @@
+;(function() local ok, e = pcall(function()
 -- Frost Farm EXT4: bảo vệ nhiều lớp (chống văng, tự vào lại, nhật ký remote nghi vấn) + nhịp đánh tự dò và dao động.
 -- CHƯA CHẠY THỬ trong game. Chạy sau ext3, trước UI.
 -- GIỚI HẠN: client không chặn được Kick do SERVER gọi và không né được kiểm tra phía server; ở đây không có dữ liệu game về cơ chế phát hiện nên không bịa "bypass".
@@ -64,21 +65,46 @@ if hookmetamethod and getnamecallmethod then
 				if not (checkcaller and checkcaller()) then
 					local reason = ...
 					Guard.blocked = Guard.blocked + 1
+					if Run.guard2 then Run.guard2.kickSeen = (Run.guard2.kickSeen or 0) + 1 end
 					logG("Chặn Kick từ script game, lý do: " .. tostring(reason))
+					if Run.guardEvent then pcall(Run.guardEvent, "kick", reason) end
 					return nil
 				end
 			elseif method == "Shutdown" and self == game then
 				if not (checkcaller and checkcaller()) then
 					Guard.blocked = Guard.blocked + 1
 					logG("Chặn game:Shutdown() từ script game")
+					if Run.guardEvent then pcall(Run.guardEvent, "kick", "game:Shutdown()") end
 					return nil
+				end
+			elseif (method == "ReportAbuse" or method == "Report") and typeof(self) == "Instance" then
+				if not (checkcaller and checkcaller()) then
+					Guard.blocked = Guard.blocked + 1
+					if Run.guard2 then Run.guard2.reports = (Run.guard2.reports or 0) + 1 end
+					logG("Chặn lệnh report (" .. method .. ") từ client")
+					if Run.guardEvent then pcall(Run.guardEvent, "report", method) end
+					return nil
+				end
+			elseif (method == "Teleport" or method == "TeleportToPlaceInstance" or method == "TeleportAsync") and self == TeleportService then
+				if not (checkcaller and checkcaller()) and not Run.allowTp then
+					local a1 = ...
+					if a1 ~= game.PlaceId then
+						Guard.blocked = Guard.blocked + 1
+						if Run.guard2 then Run.guard2.tpHits = (Run.guard2.tpHits or 0) + 1 end
+						logG("Chặn dịch chuyển lạ tới place " .. tostring(a1))
+						if Run.guardEvent then pcall(Run.guardEvent, "teleport", tostring(a1)) end
+						return nil
+					end
 				end
 			elseif (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" and suspicious(self) then
 				if not (checkcaller and checkcaller()) then
 					local nm = self.Name
 					Guard.suspects[nm] = (Guard.suspects[nm] or 0) + 1
 					Guard.suspectN = Guard.suspectN + 1
-					if Guard.suspects[nm] == 1 then logG("Remote nghi vấn " .. nm .. " (" .. method .. ")") end
+					if Guard.suspects[nm] == 1 then
+						logG("Remote nghi vấn " .. nm .. " (" .. method .. ")")
+						if Run.guardEvent then pcall(Run.guardEvent, "suspicious", nm) end
+					end
 					if State.BlockReports then
 						Guard.blocked = Guard.blocked + 1
 						return nil
@@ -100,7 +126,9 @@ if hookfunction then
 				if Alive and State.AntiKick and self == lp and not (checkcaller and checkcaller()) then
 					local reason = ...
 					Guard.blocked = Guard.blocked + 1
+					if Run.guard2 then Run.guard2.kickSeen = (Run.guard2.kickSeen or 0) + 1 end
 					logG("Chặn Kick (hookfunction), lý do: " .. tostring(reason))
+					if Run.guardEvent then pcall(Run.guardEvent, "kick", reason) end
 					return nil
 				end
 				return oldKick(self, ...)
@@ -206,3 +234,5 @@ attack = function()
 	end
 	nextHit = now + Run.attackGap
 end
+
+end) if not ok then warn("[Cày Tuyết] frostfarm_ext4.lua lỗi chạy: " .. tostring(e)) end end)()

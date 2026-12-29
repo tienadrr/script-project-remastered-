@@ -2039,3 +2039,4 @@ local function diagText()
 		string.format("Nhịp tự chỉnh x%.2f | gom %d/%d | không có quyền %d | học từ Unloaded %d loại", Run.pace, b.moved + b.held, b.cand, b.notOwned, Run.learned),
 	}, "\n")
 end
+

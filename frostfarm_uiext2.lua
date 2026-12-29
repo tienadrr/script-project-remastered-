@@ -1,3 +1,4 @@
+;(function() local ok, e = pcall(function()
 -- Frost Farm UI EXT2: mục TỰ ĐỘNG ở cuối tab Cày Quái (gom về điểm spawn, Haki). CHƯA CHẠY THỬ trong game.
 -- Chạy trong phạm vi hàm UI, sau uiext.
 local function sec2(p, text)
@@ -35,3 +36,5 @@ task.spawn(function()
 		end)
 	end
 end)
+
+end) if not ok then warn("[Cày Tuyết] uiext2 lỗi chạy: " .. tostring(e)) end end)()
